@@ -372,6 +372,8 @@ void gfx_Remove(void) {
 	gfx_dibinfo = NULL;
 	view_w = view_h = 0;
 	gfx_window = NULL;
+	view_w = 0;
+	view_h = 0;
 	gfx_integer_scaling = gfx_fullscreen = false;
 }
 

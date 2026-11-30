@@ -4,7 +4,8 @@ This `aether` branch adds the native host interface in `src/embedded.h`,
 contained VM exits and session teardown, game-relative I/O, GBK text support
 and software-renderer mosaic fixes for [Aether](https://github.com/AetherKiri/Aether).
 The `master` branch remains reserved for upstream synchronization.
-
+This embedded port includes the xsystem35 changes through
+[TomorrowX6/AliceHub 09d9486](https://github.com/TomorrowX6/AliceHub/tree/09d9486435ff2ae45e380129f5325eb934cc19f6/xsystem35).
 
 This is a multi-platform port of `xsystem35`, a free implementation of
 AliceSoft's System 3.x game engine.
