@@ -85,6 +85,11 @@
 #ifdef __SWITCH__
 #include "launcher.h"
 void freeGameResource(GameResource *gr);
+#elif defined(ALICEHUB_LINUX)
+#include "launcher.h"
+#endif
+#if defined(ALICEHUB_CONTROLS) && defined(ALICEHUB_LINUX)
+#include "hub/controller_runtime.h"
 #endif
 
 static void xsystem35_exit_process(int code) {
@@ -651,13 +656,20 @@ int main(int argc, char **argv) {
 #if defined(HAVE_SIGACTION) && !defined(XSYSTEM35_EMBEDDED)
 	sys_set_signalhandler(SIGINT, SIG_IGN);
 #endif
+#ifdef ALICEHUB_LINUX
+	{
+		const char *game_dir = getenv("ALICEHUB_GAME_DIR");
+		if (game_dir && *game_dir)
+			switch_controls_load("xsystem35", game_dir);
+	}
+#endif
 	
 #ifndef XSYSTEM35_EMBEDDED
 	// Handle -gamedir option before loading .xsys35rc from that directory.
 	for (int i = 1; i + 1 < argc; i++) {
 		if (strcmp(argv[i], "-gamedir") == 0 && argv[i + 1] && argv[i + 1][0]) {
 			if (chdir(argv[i + 1]) != 0) {
-#ifdef __SWITCH__
+#if defined(__SWITCH__) || defined(ALICEHUB_LINUX)
 				alicehub_switch_set_launch_error("Cannot open the game folder");
 				return 1;
 #else
@@ -686,7 +698,7 @@ int main(int argc, char **argv) {
 		sys_setDefaultCharacterEncoding(SHIFT_JIS, true);
 	}
 
-#ifdef ALICEHUB_IOS
+#if defined(ALICEHUB_IOS) || defined(ALICEHUB_LINUX)
 	const char *gothic = getenv("XSYSTEM35_FONT_GOTHIC");
 	const char *mincho = getenv("XSYSTEM35_FONT_MINCHO");
 	if (gothic && *gothic) fontname_tt[FONT_GOTHIC] = gothic;
@@ -703,7 +715,10 @@ int main(int argc, char **argv) {
 	
 #ifndef __SWITCH__
 	if (!initGameResource(&nact->files, gameResourceFile, savedir)) {
-#ifdef _WIN32
+#ifdef ALICEHUB_LINUX
+		alicehub_switch_set_launch_error("Cannot read game data; check the scenario ALDs and xsystem35.gr");
+		return 1;
+#elif defined(_WIN32)
 		sys_show_message_box(MESSAGEBOX_ERROR, "xsystem35", "Cannot find scenario file (*SA.ALD)");
 		xsystem35_exit_process(1);
 #else
