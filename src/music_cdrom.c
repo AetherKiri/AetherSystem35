@@ -22,6 +22,7 @@
 /* $Id: music_cdrom.c,v 1.2 2002/09/01 11:54:51 chikama Exp $ */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "portab.h"
