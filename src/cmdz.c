@@ -315,11 +315,13 @@ void commandZT11() {
 	int num  = getCaliValue();
 	vmvar_t *var = getCaliVariable();
 
-	int divisor = counters[num].divisor ? counters[num].divisor : 1;
-	if (num > 256)
+	if (num < 0 || num > 256) {
 		WARNING("invalid timer id %d", num);
-	else
+		*var = 0;
+	} else {
+		int divisor = counters[num].divisor ? counters[num].divisor : 1;
 		*var = (get_counter(num) / divisor) & 0xffff;
+	}
 
 	TRACE("ZT11 %d,%d:", num, *var);
 }
@@ -469,11 +471,15 @@ void commandZZ14() {
 
 void commandZG() {
 	/* ＣＧのロードした回数をリンク番号毎に配列に書き込む配列を設定 */
-	vmvar_t *var = getCaliVariable();
+	struct VarRef vref;
+	if (getCaliArray(&vref)) {
+		cg_loadCountVar = vref;
+		cg_loadCountVar_valid = true;
+	} else {
+		cg_loadCountVar_valid = false;
+	}
 	
-	cg_loadCountVar = var;
-	
-	TRACE("ZG %p:",var);
+	TRACE("ZG %d:%d:", vref.page, vref.index);
 }
 
 void commandZI() { /* T2 */

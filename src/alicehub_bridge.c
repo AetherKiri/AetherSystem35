@@ -24,6 +24,7 @@
 
 #include "sdl_compat.h"
 #include "cJSON.h"
+#include "font.h"
 #include "gfx.h"
 #include "input.h"
 #include "msgskip.h"
@@ -253,6 +254,15 @@ static void send_cursor_ui_state(bool force, bool ctrl_applied) {
 #if defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)
 	static int last_param = -1;
 	(void)ctrl_applied;
+	if (!force && !cursor_visible && last_param >= 0 && ((last_param >> 28) == 0))
+		return;
+#elif defined(ALICEHUB_IOS)
+	static bool s_ios_valid = false;
+	static int s_ios_last_ix = -1, s_ios_last_iy = -1;
+	static uint8_t s_ios_last_flags = 0;
+	uint8_t cur_flags = (uint8_t)((cursor_visible ? 1 : 0) | (ctrl_applied ? 2 : 0));
+	if (!force && !cursor_visible && s_ios_valid && cur_flags == s_ios_last_flags)
+		return;
 #endif
 	SDL_Window *win = gfx_getWindow();
 	int ww = 0, wh = 0;
@@ -277,9 +287,9 @@ static void send_cursor_ui_state(bool force, bool ctrl_applied) {
 	if (ny < 0.0f) ny = 0.0f;
 	if (ny > 1.0f) ny = 1.0f;
 
-#if defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)
 	int ix = (int)(nx * 16383.0f + 0.5f);
 	int iy = (int)(ny * 16383.0f + 0.5f);
+#if defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)
 	int vis = cursor_visible ? 1 : 0;
 	int param = (ix & 0x3FFF) | ((iy & 0x3FFF) << 14) | (vis << 28);
 	if (force || param != last_param) {
@@ -287,8 +297,14 @@ static void send_cursor_ui_state(bool force, bool ctrl_applied) {
 		SDL_AndroidSendMessage(COMMAND_CURSOR_STATE, param);
 	}
 #elif defined(ALICEHUB_IOS)
-	(void)force;
-	alicehub_ios_gamepad_frame(nx, ny, cursor_visible, false, false, ctrl_applied);
+	if (force || !s_ios_valid || cur_flags != s_ios_last_flags ||
+	    (cursor_visible && (ix != s_ios_last_ix || iy != s_ios_last_iy))) {
+		s_ios_valid = true;
+		s_ios_last_flags = cur_flags;
+		s_ios_last_ix = ix;
+		s_ios_last_iy = iy;
+		alicehub_ios_gamepad_frame(nx, ny, cursor_visible, false, false, ctrl_applied);
+	}
 #endif
 }
 
@@ -461,7 +477,6 @@ void alicehub_on_touch_input(void) {
 void alicehub_pump_events(void) {
 	uint32_t now = SDL_GetTicks();
 	float dt_sec = last_pump_tick ? (float)(now - last_pump_tick) / 1000.0f : 0.016f;
-	if (dt_sec < 0.001f) dt_sec = 0.001f;
 	if (dt_sec > 0.1f) dt_sec = 0.1f;
 	last_pump_tick = now;
 
@@ -794,6 +809,32 @@ void xsystem35_clear_virtual_inputs(void) {
 	vpad_stick_x[0] = vpad_stick_y[0] = 0.0f;
 	vpad_stick_x[1] = vpad_stick_y[1] = 0.0f;
 	memset(vpad_dpad_dir, 0, sizeof(vpad_dpad_dir));
+	pthread_mutex_unlock(&bridge_lock);
+}
+
+void alicehub_bridge_reset(void) {
+	xsystem35_clear_virtual_inputs();
+	pthread_mutex_lock(&bridge_lock);
+	memset(&android_pad, 0, sizeof(android_pad));
+	cursor_x = -1.0f;
+	cursor_y = -1.0f;
+	cursor_visible = false;
+	pending_cursor_reset = false;
+	pending_cursor_vis = false;
+	last_pump_tick = 0;
+	last_wheel_tick = 0;
+	prev_stick_wheel_dir = 0;
+	ctrl_skip_latched = false;
+	ctrl_skip_applied = false;
+	bridge_ctrl_down = false;
+	pending_ctrl_set = false;
+	pending_ctrl_val = false;
+	memset(bridge_vk_down, 0, sizeof(bridge_vk_down));
+	bridge_mouse_mask = 0;
+	bridge_joy_mask = 0;
+#ifdef ALICEHUB_IOS
+	pending_commands = 0;
+#endif
 	pthread_mutex_unlock(&bridge_lock);
 }
 
@@ -1162,6 +1203,18 @@ Java_io_github_kichikuou_xsystem4_GameModifierBridge_nativeGetCtrlSkip(
 }
 
 JNIEXPORT void JNICALL
+Java_io_github_kichikuou_xsystem4_GameModifierBridge_nativeRestartGame(
+	JNIEnv *env, jclass clazz) {
+	(void)env; (void)clazz;
+	pthread_mutex_lock(&bridge_lock);
+	pending_ctrl_set = true;
+	pending_ctrl_val = false;
+	ctrl_skip_latched = false;
+	pthread_mutex_unlock(&bridge_lock);
+	xsystem35_modifier_apply_action("sys35_restart_game");
+}
+
+JNIEXPORT void JNICALL
 Java_io_github_kichikuou_xsystem4_GameModifierBridge_nativeSetUiScale(
 	JNIEnv *env, jclass clazz, jint fontPct, jint scrollbarPct) {
 	(void)env; (void)clazz; (void)fontPct; (void)scrollbarPct;
@@ -1238,6 +1291,30 @@ Java_io_github_kichikuou_xsystem4_GameModifierBridge_nativeExportPcSaveFile(
 	(*env)->ReleaseStringUTFChars(env, jsrcPath, src);
 	(*env)->ReleaseStringUTFChars(env, jdstPath, dst);
 	return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_io_github_kichikuou_xsystem4_GameModifierBridge_nativeExportPcSaveFileWithAin(
+	JNIEnv *env, jclass clazz, jstring jsrcPath, jstring jdstPath, jstring jainPath) {
+	(void)jainPath;
+	return Java_io_github_kichikuou_xsystem4_GameModifierBridge_nativeExportPcSaveFile(
+		env, clazz, jsrcPath, jdstPath);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_io_github_kichikuou_xsystem4_GameModifierBridge_nativeSaveFileHasXSystem4OnlyState(
+	JNIEnv *env, jclass clazz, jstring jsrcPath) {
+	(void)env; (void)clazz; (void)jsrcPath;
+	return JNI_FALSE;
+}
+
+// Font status for the Android font settings. Matches xsystem4/src/text.c.
+// 0 = no custom font requested, 1 = loading, 2 = loaded, 3 = failed (fallback).
+JNIEXPORT jint JNICALL
+Java_io_github_kichikuou_xsystem4_FontStatusBridge_nativeGetFontStatus(
+	JNIEnv *env, jclass clazz) {
+	(void)env; (void)clazz;
+	return (jint)font_user_font_status();
 }
 
 #endif // __ANDROID__

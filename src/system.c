@@ -48,7 +48,7 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
-#ifdef ALICEHUB_LINUX
+#if defined(__SWITCH__) || defined(ALICEHUB_LINUX)
 #include "launcher.h"
 #endif
 
@@ -153,11 +153,13 @@ void sys_error(char *format, ...) {
 	vsnprintf(buf, sizeof buf, format, args);
 	va_end(args);
 	sys_write_crash_log(buf);
-#ifdef ALICEHUB_LINUX
+#if defined(__SWITCH__) || defined(ALICEHUB_LINUX)
 	alicehub_switch_set_launch_error(buf);
+#ifdef ALICEHUB_LINUX
 	const char *err_file = getenv("ALICEHUB_ERROR_FILE");
 	if (!err_file || !*err_file)
 		sys_show_message_box(MESSAGEBOX_ERROR, "xsystem35", buf);
+#endif
 #else
 	sys_show_message_box(MESSAGEBOX_ERROR, "xsystem35", buf);
 #endif
@@ -245,6 +247,15 @@ int sys_scale_sleep_ms(int msec) {
 	return (int)scaled;
 }
 
+void sys_clock_reset(void) {
+	SYS_CLOCK_LOCK();
+	sys_clock_initialized = false;
+	sys_clock_last_real_ms = 0;
+	sys_clock_virtual_100 = 0;
+	sys_game_speed_pct = SYS_GAME_SPEED_DEFAULT_PCT;
+	SYS_CLOCK_UNLOCK();
+}
+
 uint32_t sys_get_ticks(void) {
 	uint32_t real_now = SDL_GetTicks();
 	SYS_CLOCK_LOCK();
@@ -306,12 +317,21 @@ void sys_wait_vsync(void) {
 	dbg_onsleep();
 	gfx_android_post_present_wait();
 #else
+	static Uint32 s_last_vsync_tick = 0;
 	gfx_updateScreen();
 	dbg_onsleep();
 #ifdef __EMSCRIPTEN__
 	wait_vsync();
 #else
-	SDL_Delay(16);
+	Uint32 now = SDL_GetTicks();
+	if (s_last_vsync_tick != 0) {
+		Uint32 elapsed = now - s_last_vsync_tick;
+		if (elapsed < 16)
+			SDL_Delay(16 - elapsed);
+	} else {
+		SDL_Delay(16);
+	}
+	s_last_vsync_tick = SDL_GetTicks();
 #endif
 #endif
 	scheduler_on_event(SCHEDULER_EVENT_SLEEP);

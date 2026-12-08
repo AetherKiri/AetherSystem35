@@ -70,6 +70,10 @@ static bool waitcond(int endtime) {
 	if (curtime >= endtime) return true;
 	
 	if (sact.dropped) {
+		if (!sact.draggedsp) {
+			sact.dropped = false;
+			return sact.waitkey != -1;
+		}
 		sact.draggedsp->u.get.dragging = false;
 		if (sact.waitkey != -1) {
 			// dropしたスプライトをじわじわ消す 
@@ -120,6 +124,8 @@ void sp_keywait(vmvar_t *vOK, vmvar_t *vRND, vmvar_t *vD01, vmvar_t *vD02, vmvar
 	sp_update_all(true);
 	
 	// depthmap を準備
+	if (sact.dmap)
+		SDL_FillSurfaceRect(sact.dmap, NULL, 0);
 	slist_foreach(sact.updatelist, sp_draw_dmap, NULL);
 	
 	sact.waittype = KEYWAIT_SPRITE;
@@ -128,6 +134,7 @@ void sp_keywait(vmvar_t *vOK, vmvar_t *vRND, vmvar_t *vD01, vmvar_t *vD02, vmvar
 	sact.sp_result_get = 0;
 	sact.sp_result_put = 0;
 	sact.draggedsp = NULL;
+	sact.dropped = false;
 	
 	{
 		// とりあえず、現在のマウス位置を送って、switch sprite の
@@ -168,6 +175,11 @@ void sp_keywait(vmvar_t *vOK, vmvar_t *vRND, vmvar_t *vD01, vmvar_t *vD02, vmvar
 	*vD01 = sact.sp_result_get;
 	*vD02 = sact.sp_result_put;
 	
+	if (sact.draggedsp) {
+		sact.draggedsp->u.get.dragging = false;
+		sact.draggedsp = NULL;
+	}
+	sact.dropped = false;
 	sact.waittype = KEYWAIT_NONE;
 }
 

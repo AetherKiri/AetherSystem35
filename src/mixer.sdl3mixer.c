@@ -177,32 +177,43 @@ static bool track_playing(MIX_Track *track) {
 	return MIX_TrackPlaying(track) || MIX_TrackPaused(track);
 }
 
+static bool channel_valid(int channel) {
+	return channels && channel >= 0 && channel < num_channels && channels[channel] != NULL;
+}
+
 bool mixer_channel_play(int channel, mixer_sound *sound, int loops) {
+	if (!channel_valid(channel) || !sound) return false;
 	MIX_Track *track = channels[channel];
 	return MIX_SetTrackAudio(track, sound->audio) && play_track(track, loops, 0);
 }
 
 void mixer_channel_halt(int channel) {
+	if (!channel_valid(channel)) return;
 	MIX_StopTrack(channels[channel], 0);
 }
 
 void mixer_channel_fade_out(int channel, int ms) {
+	if (!channel_valid(channel)) return;
 	stop_track(channels[channel], ms);
 }
 
 void mixer_channel_pause(int channel) {
+	if (!channel_valid(channel)) return;
 	MIX_PauseTrack(channels[channel]);
 }
 
 void mixer_channel_resume(int channel) {
+	if (!channel_valid(channel)) return;
 	MIX_ResumeTrack(channels[channel]);
 }
 
 bool mixer_channel_playing(int channel) {
+	if (!channel_valid(channel)) return false;
 	return track_playing(channels[channel]);
 }
 
 void mixer_channel_set_gain(int channel, float gain) {
+	if (!channel_valid(channel)) return;
 	MIX_SetTrackGain(channels[channel], gain);
 }
 
@@ -301,4 +312,14 @@ bool mixer_music_playing(mixer_music *music) {
 
 void mixer_music_set_gain(mixer_music *music, float gain) {
 	MIX_SetTrackGain(music->track, gain);
+}
+
+void mixer_pause_all(bool paused) {
+	(void)paused;
+}
+
+void mixer_handle_device_removed(void) {
+}
+
+void mixer_retry_audio_device(void) {
 }

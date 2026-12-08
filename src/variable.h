@@ -40,6 +40,9 @@ struct VarRef {
 	int index;
 };
 
+#define SYSVAR_MAX 65537
+#define SYSVARLONG_MAX 128
+
 extern vmvar_t sysVar[];
 extern struct VarPage varPage[];
 extern double longVar[];
@@ -51,6 +54,7 @@ static inline int v_sliceSize(struct VarRef *r) {
 	return varPage[r->page].size - r->index;
 }
 int v_boundSliceSize(const struct VarRef *r);
+int v_boundPage(int datavar);
 
 void v_set_encoding(CharacterEncoding encoding);
 void v_set_names(int count, char **names);

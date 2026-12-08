@@ -117,13 +117,22 @@ void gfx_drawImage24(cgdata *cg, surface_t *sf, int x, int y, int brightness) {
 }
 
 void gfx_drawImageAlphaMap(cgdata *cg, surface_t *sf, int x, int y) {
-	if (!cg->alpha || !sf->alpha) return;
+	if (!cg->alpha || !sf->alpha || cg->width <= 0 || cg->height <= 0) return;
 
-	uint8_t *a_src = cg->alpha;
-	uint8_t *adata = GETOFFSET_ALPHA(sf, x, y);
+	int sx = 0, sy = 0;
+	int dx = x, dy = y;
+	int w = cg->width, h = cg->height;
+	if (dx < 0) { sx -= dx; w += dx; dx = 0; }
+	if (dy < 0) { sy -= dy; h += dy; dy = 0; }
+	if (dx + w > sf->width) w = sf->width - dx;
+	if (dy + h > sf->height) h = sf->height - dy;
+	if (w <= 0 || h <= 0) return;
 
-	for (int i = 0; i < cg->height; i++) {
-		memcpy(adata, a_src, cg->width);
+	uint8_t *a_src = cg->alpha + sy * cg->width + sx;
+	uint8_t *adata = GETOFFSET_ALPHA(sf, dx, dy);
+
+	for (int i = 0; i < h; i++) {
+		memcpy(adata, a_src, w);
 		adata += sf->width;
 		a_src += cg->width;
 	}
@@ -163,6 +172,17 @@ void gfx_copyAreaSP16_shadow(int sx, int sy, int w, int h, int dx, int dy, int l
 void gfx_copyAreaSP16_alphaBlend(int sx, int sy, int w, int h, int dx, int dy, int lv) {
 	SDL_Rect r_src = {sx, sy, w, h};
 	SDL_Rect r_dst = {dx, dy, w, h};
+	SDL_Rect intersect;
+	if (SDL_GetRectIntersection(&r_src, &r_dst, &intersect)) {
+		SDL_Surface *snap = gfx_saveRegion(sx, sy, w, h);
+		if (!snap)
+			return;
+		SDL_SetSurfaceBlendMode(snap, SDL_BLENDMODE_BLEND);
+		SDL_SetSurfaceAlphaMod(snap, lv);
+		SDL_BlitSurface(snap, NULL, main_surface, &r_dst);
+		gfx_delRegion(snap);
+		return;
+	}
 	SDL_SetSurfaceBlendMode(main_surface, SDL_BLENDMODE_BLEND);
 	SDL_SetSurfaceAlphaMod(main_surface, lv);
 	SDL_BlitSurface(main_surface, &r_src, main_surface, &r_dst);
@@ -173,6 +193,18 @@ void gfx_copyAreaSP16_alphaBlend(int sx, int sy, int w, int h, int dx, int dy, i
 void gfx_copyAreaSP16_alphaLevel(int sx, int sy, int w, int h, int dx, int dy, int lv) {
 	SDL_Rect r_src = {sx, sy, w, h};
 	SDL_Rect r_dst = {dx, dy, w, h};
+	SDL_Rect intersect;
+	if (SDL_GetRectIntersection(&r_src, &r_dst, &intersect)) {
+		SDL_Surface *snap = gfx_saveRegion(sx, sy, w, h);
+		if (!snap)
+			return;
+		SDL_FillSurfaceRect(main_surface, &r_dst, 0);
+		SDL_SetSurfaceBlendMode(snap, SDL_BLENDMODE_BLEND);
+		SDL_SetSurfaceAlphaMod(snap, lv);
+		SDL_BlitSurface(snap, NULL, main_surface, &r_dst);
+		gfx_delRegion(snap);
+		return;
+	}
 	SDL_SetSurfaceBlendMode(main_surface, SDL_BLENDMODE_BLEND);
 	SDL_SetSurfaceAlphaMod(main_surface, lv);
 	SDL_FillSurfaceRect(main_surface, &r_dst, 0);

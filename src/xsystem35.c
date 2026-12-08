@@ -52,6 +52,7 @@
 #endif
 
 #include "nact.h"
+#include "input.h"
 #include "debugger.h"
 #include "portab.h"
 #include "xsystem35.h"
@@ -82,8 +83,12 @@
 #include "escalayer_modifier.h"
 #include "xsystem35_main.h"
 #endif
+#include "alicehub_bridge.h"
 #ifdef __SWITCH__
 #include "launcher.h"
+#include <errno.h>
+#include <switch.h>
+#include <sys/stat.h>
 void freeGameResource(GameResource *gr);
 #elif defined(ALICEHUB_LINUX)
 #include "launcher.h"
@@ -163,7 +168,7 @@ static void sys35_usage(bool verbose) {
 	puts("OPTIONS");
 	puts(" -gamefile file          : set game resource file to 'file'");
 	puts(" -game game              : enable game-specific hacks");
-	puts(" -encoding enc           : set script text encoding ('sjis', 'gbk', or 'utf8')");
+	puts(" -encoding enc           : set script text encoding ('auto', 'sjis', 'gbk', or 'utf8')");
 	puts(" -savedir dir            : directory to save game state files");
 	puts(" -saveformat fmt         : save file format. 'xsystem35', 'system36' or 'system39' (default)");
 	puts(" -renderer name          : set rendering driver name to 'name'");
@@ -252,6 +257,9 @@ void sys35_remove(void) {
 }
 
 static void sys_reset(void) {
+	alicehub_bridge_reset();
+	event_reset_input_state();
+	input_reset();
 	nact_reset();
 	ags_reset();
 	mus_reset();
@@ -359,10 +367,12 @@ static void sys35_ParseOption(int *argc, char **argv) {
 		} else if (0 == strcmp(argv[i], "-ttfont_gothic")) {
 			if (argv[i + 1] != NULL) {
 				fontname_tt[FONT_GOTHIC] = argv[i + 1];
+				font_note_user_font(FONT_GOTHIC, argv[i + 1]);
 			}
 		} else if (0 == strcmp(argv[i], "-ttfont_mincho")) {
 			if (argv[i + 1] != NULL) {
 				fontname_tt[FONT_MINCHO] = argv[i + 1];
+				font_note_user_font(FONT_MINCHO, argv[i + 1]);
 			}
 		} else if (0 == strcmp(argv[i], "-noimagecursor")) {
 			nact->ags.noimagecursor = true;
@@ -390,11 +400,17 @@ static void sys35_ParseOption(int *argc, char **argv) {
 				i++;
 		} else if (0 == strcmp(argv[i], "-encoding")) {
 			if (i + 1 < *argc && argv[i + 1] != NULL) {
+				const char *enc_arg = argv[++i];
+				if (0 == strcasecmp(enc_arg, "auto")) {
+					continue;
+				}
 				CharacterEncoding enc;
-				if (!parse_encoding_option(argv[++i], &enc)) {
-					fprintf(stderr, "xsystem35: Invalid encoding '%s'\n\n", argv[i]);
+				if (!parse_encoding_option(enc_arg, &enc)) {
+					fprintf(stderr, "xsystem35: Invalid encoding '%s'\n\n", enc_arg);
 					sys35_usage(false);
 				}
+				if (enc != SHIFT_JIS)
+					chs_tbl_reset();
 				sys_setDefaultCharacterEncoding(enc, true);
 			}
 		}
@@ -509,10 +525,13 @@ static void check_profile() {
 		load_censor_list(param);
 	}
 	param = get_profile("encoding");
-	if (param) {
+	if (param && strcasecmp(param, "auto") != 0) {
 		CharacterEncoding enc;
-		if (parse_encoding_option(param, &enc))
+		if (parse_encoding_option(param, &enc)) {
+			if (enc != SHIFT_JIS)
+				chs_tbl_reset();
 			sys_setDefaultCharacterEncoding(enc, true);
+		}
 	}
 }
 
@@ -621,6 +640,142 @@ static void registerGameFiles(void) {
 }
 
 #ifdef __SWITCH__
+static bool switch_font_mkdir_p(const char *path)
+{
+	char buf[512];
+	int n = snprintf(buf, sizeof(buf), "%s", path);
+	if (n <= 0 || (size_t)n >= sizeof(buf))
+		return false;
+	char *p = strncmp(buf, "sdmc:/", 6) == 0 ? buf + 6 : (buf[0] == '/' ? buf + 1 : buf);
+	for (; *p; ++p) {
+		if (*p == '/') {
+			*p = '\0';
+			struct stat st;
+			if (mkdir(buf, 0777) != 0 && errno != EEXIST &&
+			    (stat(buf, &st) != 0 || !S_ISDIR(st.st_mode)))
+				return false;
+			*p = '/';
+		}
+	}
+	struct stat st;
+	if (mkdir(buf, 0777) != 0 && errno != EEXIST &&
+	    (stat(buf, &st) != 0 || !S_ISDIR(st.st_mode)))
+		return false;
+	return stat(buf, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static bool switch_extract_shared_font(bool *pl_attempted, bool *pl_open,
+				       PlSharedFontType type, const char *dst_path)
+{
+	if (!*pl_attempted) {
+		*pl_attempted = true;
+		*pl_open = R_SUCCEEDED(plInitialize(PlServiceType_User));
+	}
+	if (!*pl_open)
+		return false;
+	PlFontData data;
+	if (R_FAILED(plGetSharedFontByType(&data, type)) || !data.address || !data.size)
+		return false;
+	struct stat st;
+	if (stat(dst_path, &st) == 0 && S_ISREG(st.st_mode) && (size_t)st.st_size == (size_t)data.size)
+		return true;
+	const char *slash = strrchr(dst_path, '/');
+	if (slash) {
+		char dir[512];
+		size_t dlen = (size_t)(slash - dst_path);
+		if (dlen >= sizeof(dir))
+			return false;
+		memcpy(dir, dst_path, dlen);
+		dir[dlen] = '\0';
+		if (!switch_font_mkdir_p(dir))
+			return false;
+	}
+	char tmp_path[512], old_path[512];
+	if ((size_t)snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", dst_path) >= sizeof(tmp_path) ||
+	    (size_t)snprintf(old_path, sizeof(old_path), "%s.old", dst_path) >= sizeof(old_path))
+		return false;
+	FILE *fp = fopen(tmp_path, "wb");
+	if (!fp)
+		return false;
+	bool ok = fwrite(data.address, 1, data.size, fp) == data.size;
+	if (fclose(fp) != 0)
+		ok = false;
+	if (!ok) {
+		unlink(tmp_path);
+		return false;
+	}
+	if (rename(tmp_path, dst_path) == 0)
+		return true;
+	unlink(old_path);
+	bool backed_up = rename(dst_path, old_path) == 0;
+	if (rename(tmp_path, dst_path) == 0) {
+		if (backed_up)
+			unlink(old_path);
+		return true;
+	}
+	if (backed_up)
+		(void)rename(old_path, dst_path);
+	unlink(tmp_path);
+	return false;
+}
+
+static void switch_resolve_fonts(void)
+{
+	static const char *const sd_gothic_mtl = "sdmc:/switch/alicehub/assets/fonts/MTLc3m.ttf";
+	static const char *const sd_gothic_vl = "sdmc:/switch/alicehub/assets/fonts/VL-Gothic-Regular.ttf";
+	static const char *const sd_fallback_hana = "sdmc:/switch/alicehub/assets/fonts/HanaMinA.ttf";
+	static const char *const cache_std = "sdmc:/switch/alicehub/xsystem35/cache/shared_std.ttf";
+	static const char *const cache_sc = "sdmc:/switch/alicehub/xsystem35/cache/shared_sc.ttf";
+
+	bool pl_attempted = false;
+	bool pl_open = false;
+
+	const char *env_gothic = getenv("XSYSTEM35_FONT_GOTHIC");
+	const char *env_mincho = getenv("XSYSTEM35_FONT_MINCHO");
+	if (env_gothic && *env_gothic) {
+		fontname_tt[FONT_GOTHIC] = env_gothic;
+	} else if (access("romfs:/fonts/MTLc3m.ttf", R_OK) == 0) {
+		fontname_tt[FONT_GOTHIC] = "romfs:/fonts/MTLc3m.ttf";
+	} else if (access(sd_gothic_mtl, R_OK) == 0) {
+		fontname_tt[FONT_GOTHIC] = sd_gothic_mtl;
+	} else if (access(sd_gothic_vl, R_OK) == 0) {
+		fontname_tt[FONT_GOTHIC] = sd_gothic_vl;
+	} else if (switch_extract_shared_font(&pl_attempted, &pl_open,
+					      PlSharedFontType_Standard, cache_std)) {
+		fontname_tt[FONT_GOTHIC] = cache_std;
+	} else {
+		fontname_tt[FONT_GOTHIC] = DEFAULT_MINCHO_TTF;
+	}
+
+	if (env_mincho && *env_mincho) {
+		fontname_tt[FONT_MINCHO] = env_mincho;
+	} else if (access("romfs:/fonts/mincho.ttf", R_OK) == 0) {
+		fontname_tt[FONT_MINCHO] = "romfs:/fonts/mincho.ttf";
+	} else {
+		fontname_tt[FONT_MINCHO] = fontname_tt[FONT_GOTHIC];
+	}
+
+	const char *env_fallback = getenv("XSYSTEM35_FONT_FALLBACK");
+	if (!env_fallback || !*env_fallback) {
+		if (access("romfs:/fonts/HanaMinA.ttf.gz", R_OK) == 0) {
+			/* font.c handles romfs:/fonts/HanaMinA.ttf.gz natively */
+		} else if (access("romfs:/fonts/HanaMinA.ttf", R_OK) == 0) {
+			setenv("XSYSTEM35_FONT_FALLBACK", "romfs:/fonts/HanaMinA.ttf", 1);
+		} else if (access(sd_fallback_hana, R_OK) == 0) {
+			setenv("XSYSTEM35_FONT_FALLBACK", sd_fallback_hana, 1);
+		} else if (switch_extract_shared_font(&pl_attempted, &pl_open,
+						      PlSharedFontType_ChineseSimplified, cache_sc)) {
+			setenv("XSYSTEM35_FONT_FALLBACK", cache_sc, 1);
+		} else if (switch_extract_shared_font(&pl_attempted, &pl_open,
+						      PlSharedFontType_Standard, cache_std)) {
+			setenv("XSYSTEM35_FONT_FALLBACK", cache_std, 1);
+		}
+	}
+
+	if (pl_open)
+		plExit();
+}
+
 static bool switch_open_game_resources(const char *save_dir)
 {
 	bool resource_ok = initGameResource(&nact->files, gameResourceFile, save_dir);
@@ -664,6 +819,10 @@ int main(int argc, char **argv) {
 	}
 #endif
 	
+#ifdef __SWITCH__
+	chs_tbl_reset();
+	sys_resetCharacterEncoding();
+#endif
 #ifndef XSYSTEM35_EMBEDDED
 	// Handle -gamedir option before loading .xsys35rc from that directory.
 	for (int i = 1; i + 1 < argc; i++) {
@@ -681,24 +840,14 @@ int main(int argc, char **argv) {
 	}
 
 #endif
-#ifdef __SWITCH__
-	const char *switch_savedir = NULL;
-	for (int i = 1; i + 1 < argc; ++i) {
-		if (!strcmp(argv[i], "-savedir")) {
-			switch_savedir = argv[i + 1];
-			break;
-		}
-	}
-	if (!switch_open_game_resources(switch_savedir))
-		return 1;
-#endif
-	
 	// Load optional Longinus CHS.TBL character remap table before profile/options.
 	if (chs_tbl_load_from_dir(".")) {
 		sys_setDefaultCharacterEncoding(SHIFT_JIS, true);
 	}
 
-#if defined(ALICEHUB_IOS) || defined(ALICEHUB_LINUX)
+#ifdef __SWITCH__
+	switch_resolve_fonts();
+#elif defined(ALICEHUB_IOS) || defined(ALICEHUB_LINUX)
 	const char *gothic = getenv("XSYSTEM35_FONT_GOTHIC");
 	const char *mincho = getenv("XSYSTEM35_FONT_MINCHO");
 	if (gothic && *gothic) fontname_tt[FONT_GOTHIC] = gothic;
@@ -713,7 +862,10 @@ int main(int argc, char **argv) {
 	check_profile();
 	sys35_ParseOption(&argc, argv);
 	
-#ifndef __SWITCH__
+#ifdef __SWITCH__
+	if (!switch_open_game_resources(savedir))
+		return 1;
+#else
 	if (!initGameResource(&nact->files, gameResourceFile, savedir)) {
 #ifdef ALICEHUB_LINUX
 		alicehub_switch_set_launch_error("Cannot read game data; check the scenario ALDs and xsystem35.gr");
@@ -815,7 +967,13 @@ int xsystem35_main(int argc, char **argv) {
 	sl_fini();
 	v_set_names(0, NULL);
 	v_reset();
+	va_reset();
 	cmdf_reset();
+	cmdz_reset();
+	cmd2F_reset();
+	input_reset();
+	event_reset_input_state();
+	sys_clock_reset();
 	freeGameResource(&nact->files);
 	ald_fini();
 	fc_fini();
@@ -823,6 +981,7 @@ int xsystem35_main(int argc, char **argv) {
 	hacks_reset();
 	save_resetFormat();
 	chs_tbl_reset();
+	free(nact->game_title_utf8);
 	memset(nact, 0, sizeof(*nact));
 	profile_fini();
 	gameResourceFile = "xsystem35.gr";
@@ -836,6 +995,7 @@ int xsystem35_main(int argc, char **argv) {
 	fontname_tt[FONT_MINCHO] = DEFAULT_MINCHO_TTF;
 	sys_resetCharacterEncoding();
 	escalayer_modifier_reset(false);
+	alicehub_bridge_reset();
 	return exit_code;
 }
 #endif

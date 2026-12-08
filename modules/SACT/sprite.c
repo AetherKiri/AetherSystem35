@@ -88,7 +88,10 @@ void sp_init(void) {
 	// mouse/key event handler
 	nact->ags.eventcb = spev_callback;
 
-	// main callback
+	// main callback (chain previous nact->callback so mus_update / quit handling keep running)
+	if (nact->callback != spev_main) {
+		spev_set_prev_callback(nact->callback);
+	}
 	nact->callback = spev_main;
 
 	// Allocate sprites lazily so sparse high sprite IDs (e.g. 50000) work cheaply.
@@ -106,6 +109,30 @@ void sp_reset(void) {
 	sp_clear_zkey_hidesprite_all();
 	sp_clear_quakesprite_all();
 	sp_free_all();
+	if (sact.sp[0] && sact.sp[0]->curcg) {
+		scg_deref(sact.sp[0]->curcg);
+		sact.sp[0]->curcg = NULL;
+	}
+	for (int i = 0; i < SPRITEMAX; i++) {
+		free(sact.sp[i]);
+		sact.sp[i] = NULL;
+	}
+	slist_free(sact.updatelist);
+	sact.updatelist = NULL;
+	slist_free(sact.movelist);
+	sact.movelist = NULL;
+	slist_free(sact.eventlisteners);
+	sact.eventlisteners = NULL;
+	slist_free(sact.teventlisteners);
+	sact.teventlisteners = NULL;
+	slist_free(sact.teventremovelist);
+	sact.teventremovelist = NULL;
+	sact.draggedsp = NULL;
+	sact.dropped = false;
+	if (nact->callback == spev_main && spev_get_prev_callback()) {
+		nact->callback = spev_get_prev_callback();
+	}
+	spev_set_prev_callback(NULL);
 }
 
 /**
@@ -265,9 +292,12 @@ void sp_free(int no) {
 		return;
 	}
 
-	// 移動開始していない場合はリストから削除
-	if (!sp->move.moving) {
-		sact.movelist = slist_remove(sact.movelist, sp);
+	// 移動リスト・タイマイベント・ドラッグ状態から確実に外す
+	sact.movelist = slist_remove(sact.movelist, sp);
+	spev_remove_teventlistener(sp);
+	if (sact.draggedsp == sp) {
+		sact.draggedsp = NULL;
+		sact.dropped = false;
 	}
 	
 	// CGオブジェクトの削除
@@ -556,6 +586,7 @@ bool sp_query_textpos(int wNum, vmvar_t *vx, vmvar_t *vy) {
 // NumeralXXXのCGのセット
 void sp_num_setcg(int nNum, int nIndex, int nCG) {
 	SP_ASSERT_NO(nNum);
+	if (nIndex < 0 || nIndex >= 10) return;
 
 	sp_ensure(nNum)->numeral.cg[nIndex] = nCG;
 }
@@ -563,6 +594,10 @@ void sp_num_setcg(int nNum, int nIndex, int nCG) {
 // NumeralXXXのCGの取得
 void sp_num_getcg(int nNum, int nIndex, vmvar_t *vCG) {
 	SP_ASSERT_NO(nNum);
+	if (nIndex < 0 || nIndex >= 10) {
+		*vCG = 0;
+		return;
+	}
 	
 	*vCG = sp_ensure(nNum)->numeral.cg[nIndex];
 }

@@ -22,8 +22,13 @@ int xsystem35_host_run(const struct xsystem35_host *hooks, const char *root,
         xsystem35_session_reset();
         char *args[] = { "xsystem35",      "-savedir",       (char *)saves,
                          "-ttfont_gothic", (char *)font,     "-ttfont_mincho",
-                         (char *)font,     "-noimagecursor", NULL };
-        exit_code = xsystem35_main(8, args);
+                         (char *)font,     "-noimagecursor", NULL, NULL, NULL };
+        int argc = 8;
+        if(hooks && hooks->encoding_override) {
+            args[argc++] = "-encoding";
+            args[argc++] = (char *)hooks->encoding_override;
+        }
+        exit_code = xsystem35_main(argc, args);
     }
     xsystem35_session_cleanup();
     xsystem35_host_free_renderer();

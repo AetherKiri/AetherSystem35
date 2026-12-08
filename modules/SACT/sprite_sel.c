@@ -61,6 +61,8 @@ static int sel_main();
  *  マージン内はsprite内部とは判断しない
  */
 static bool sp_is_insprite2(sprite_t *sp, int x, int y, int margin) {
+	if (!sp || !sp->curcg || !sp->curcg->sf)
+		return false;
 	SDL_Point p = {x, y};
 	SDL_Rect r = {
 		sp->cur.x + margin,
@@ -79,8 +81,13 @@ static void cb_select_move(agsevent_t *e) {
 	int newindex;
 	
 	// sprite内か？
+	int step = sact.sel.font_size + sact.sel.linespace;
+	if (step <= 0)
+		return;
 	newstate = sp_is_insprite2(sp, x, y, sact.sel.frame_dot);
-	newindex = (y - (sp->cur.y + sact.sel.frame_dot)) / (sact.sel.font_size + sact.sel.linespace);
+	newindex = (y - (sp->cur.y + sact.sel.frame_dot)) / step;
+	if (newindex < 0 || newindex + 1 >= SEL_ELEMENT_MAX)
+		newstate = false;
 	
 	if (newstate == oldstate) {
 		if (!newstate || newindex == oldindex) {
@@ -117,12 +124,15 @@ static void cb_select_release(agsevent_t *e) {
 	int iy;
 	
 	switch (e->code) {
-	case AGSEVENT_BUTTON_LEFT:
+	case AGSEVENT_BUTTON_LEFT: {
+		int step = sact.sel.font_size + sact.sel.linespace;
+		if (step <= 0)
+			return;
 		st = sp_is_insprite2(sp, x, y, sact.sel.frame_dot);
-		iy = (y - (sp->cur.y + sact.sel.frame_dot)) / (sact.sel.font_size + sact.sel.linespace);
+		iy = (y - (sp->cur.y + sact.sel.frame_dot)) / step;
 
 		// カーソルが sprite の外の場合は無視
-		if (!st) {
+		if (!st || iy < 0 || iy + 1 >= SEL_ELEMENT_MAX) {
 			return;
 		}
 		
@@ -131,6 +141,7 @@ static void cb_select_release(agsevent_t *e) {
 		
 		selected_item = iy + 1;
 		break;
+	}
 		
 	case AGSEVENT_BUTTON_RIGHT:
 		// キャンセル
@@ -159,9 +170,11 @@ static void update_selwindow(sprite_t *sp) {
 	y0 = sp->cur.y;
 	// 背景 CG
 	sp_draw(sp);
+	if (!sact.sel.charcanvas)
+		return;
 	
 	// 選択されている要素
-	if (selno && sact.sel.elem[selno] != NULL) {
+	if (selno > 0 && selno < SEL_ELEMENT_MAX && sact.sel.elem[selno] != NULL) {
 		int w = sact.sel.charcanvas->w - 2 * sact.sel.frame_dot;
 		int h = sact.sel.font_size + sact.sel.linespace;
 		int x = x0 + sact.sel.frame_dot;
@@ -178,6 +191,8 @@ static void update_selwindow(sprite_t *sp) {
 static void setup_selwindow() {
 	sprite_t *sp = sact.sp[sact.sel.spno];
 	int i;
+	if (!sp || !sp->cg1 || !sp->cg1->sf)
+		return;
 	
 	// 選択肢文字用 canvas
 	sact.sel.charcanvas = sdl_CreateSurface(sp->cg1->sf->w, sp->cg1->sf->h, SDL_PIXELFORMAT_ARGB8888);
@@ -213,6 +228,8 @@ static void setup_selwindow() {
 
 	// スプライト再描画 callback の登録
 	sp->update = update_selwindow;
+	sp_updateme(sp);
+	sp_update_clipped();
 }
 
 // 選択ウィンドの削除
@@ -320,8 +337,8 @@ int ssel_select(int wNum, int wChoiceSize, int wMenuOutSpc, int wChoiceLineSpace
 	// check sprite is set
 	if (sact.sp[wNum] == NULL) return ret;
 	
-	// must be normal sprite
-	if (sact.sp[wNum]->type != SPRITE_NORMAL) return ret;
+	// must be normal sprite with valid cg1
+	if (sact.sp[wNum]->type != SPRITE_NORMAL || !sact.sp[wNum]->cg1 || !sact.sp[wNum]->cg1->sf) return ret;
 	
 	sact.sel.spno = wNum;
 	sact.sel.font_size = wChoiceSize;

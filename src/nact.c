@@ -71,6 +71,10 @@ void sys_setHankakuMode(int mode) {
 	msg_msgHankakuMode = mode;
 }
 
+int sys_getHankakuMode(void) {
+	return msg_msgHankakuMode;
+}
+
 void sys_setCharacterEncoding(CharacterEncoding encoding) {
 	font_set_encoding(encoding);
 	nact->encoding = encoding;
@@ -88,12 +92,10 @@ bool sys_isCharacterEncodingLocked(void) {
 	return encoding_locked;
 }
 
-#if defined(ALICEHUB_IOS) || defined(XSYSTEM35_EMBEDDED)
 void sys_resetCharacterEncoding(void) {
 	encoding_locked = false;
 	sys_setDefaultCharacterEncoding(SHIFT_JIS, false);
 }
-#endif
 
 /* 選択肢・通常メッセージ振り分け */
 void sys_addMsg(const char *str) {
