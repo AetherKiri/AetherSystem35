@@ -49,6 +49,7 @@ void sstr_reset(void) {
 	for (int i = 0; i < idx; i++)
 		free(stack[i]);
 	idx = 0;
+	idxmax = 0;
 	free(stack);
 	stack = NULL;
 
@@ -68,8 +69,9 @@ void sstr_reset(void) {
  */
 void sstr_push(int strno) {
 	if (idx >= idxmax) {
-		stack = realloc(stack, sizeof(char *) * idx*2);
-		idxmax = idx*2;
+		int new_max = idxmax > 0 ? idxmax * 2 : DEFSTACKSIZE;
+		stack = realloc(stack, sizeof(char *) * new_max);
+		idxmax = new_max;
 	}
 	
 	stack[idx++] = strdup(svar_get(strno));
@@ -106,16 +108,12 @@ void sstr_regist_replace(int sstrno, int dstrno) {
  * 数値 -> 文字列化
  */
 void sstr_num2str(int strno, int fig, int nzeropad, int num) {
-	char s[256], ss[256];
-	
+	char s[256];
+	int width = fig < 0 ? 0 : (fig > 200 ? 200 : fig);
 	if (nzeropad) {
-		char *sss = "%%0%dd";
-		sprintf(ss, sss, fig);
+		snprintf(s, sizeof(s), "%0*d", width, num);
 	} else {
-		char *sss = "%%%dd";
-		sprintf(ss, sss, fig);
+		snprintf(s, sizeof(s), "%*d", width, num);
 	}
-	
-	sprintf(s, ss, num);
 	svar_set(strno, s);
 }

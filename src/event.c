@@ -283,7 +283,7 @@ void event_init(void) {
 	mouse_wheel_up = mouse_wheel_down = 0;
 }
 
-void event_remove(void) {
+static void joy_close(void) {
 #ifdef ALICEHUB_LINUX
 	if (gc) {
 		SDL_GameControllerClose(gc);
@@ -295,6 +295,10 @@ void event_remove(void) {
 		SDL_CloseJoystick(js);
 		js = NULL;
 	}
+}
+
+void event_remove(void) {
+	joy_close();
 	reset_touch_input_state(false);
 #ifdef ALICEHUB_IOS
 	custom_event_type = (uint32_t)-1;
@@ -731,7 +735,8 @@ static void handle_render_event(SDL_Event *e, bool virtual_input) {
 #endif
 #if defined(ALICEHUB_CONTROLS) || defined(__SWITCH__)
 	if (switch_controls_touch(e)) {
-		gfx_requestRedraw();
+		if (e->type == SDL_EVENT_FINGER_DOWN || e->type == SDL_EVENT_FINGER_UP)
+			gfx_requestRedraw();
 		return;
 	}
 #endif
@@ -751,6 +756,14 @@ static void handle_render_event(SDL_Event *e, bool virtual_input) {
 		case SDL_WINDOWEVENT_EXPOSED:
 			gfx_requestRedraw();
 			break;
+		case SDL_WINDOWEVENT_RESIZED:
+		case SDL_WINDOWEVENT_SIZE_CHANGED:
+		case SDL_WINDOWEVENT_RESTORED:
+#ifdef __ANDROID__
+			gfx_android_on_foreground();
+#endif
+			gfx_requestRedraw();
+			break;
 		case SDL_WINDOWEVENT_FOCUS_LOST:
 			reset_touch_input_state(true);
 			volume_on_window_focus(false);
@@ -763,6 +776,18 @@ static void handle_render_event(SDL_Event *e, bool virtual_input) {
 			break;
 		}
 		break;
+	case SDL_RENDER_DEVICE_RESET:
+	case SDL_RENDER_TARGETS_RESET:
+		gfx_handleRenderReset();
+		break;
+	case SDL_AUDIODEVICEREMOVED:
+		if (!e->adevice.iscapture)
+			mixer_handle_device_removed();
+		break;
+	case SDL_AUDIODEVICEADDED:
+		if (!e->adevice.iscapture)
+			mixer_retry_audio_device();
+		break;
 #ifdef _WIN32
 	case SDL_SYSWMEVENT:
 		win_menu_onSysWMEvent(e->syswm.msg);
@@ -770,6 +795,14 @@ static void handle_render_event(SDL_Event *e, bool virtual_input) {
 #endif
 #else
 	case SDL_EVENT_WINDOW_EXPOSED:
+		gfx_requestRedraw();
+		break;
+	case SDL_EVENT_WINDOW_RESIZED:
+	case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+	case SDL_EVENT_WINDOW_RESTORED:
+#ifdef __ANDROID__
+		gfx_android_on_foreground();
+#endif
 		gfx_requestRedraw();
 		break;
 	case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -782,6 +815,18 @@ static void handle_render_event(SDL_Event *e, bool virtual_input) {
 		gfx_android_on_foreground();
 #endif
 		break;
+	case SDL_EVENT_RENDER_DEVICE_RESET:
+	case SDL_EVENT_RENDER_TARGETS_RESET:
+		gfx_handleRenderReset();
+		break;
+	case SDL_EVENT_AUDIO_DEVICE_REMOVED:
+		if (!e->adevice.recording)
+			mixer_handle_device_removed();
+		break;
+	case SDL_EVENT_AUDIO_DEVICE_ADDED:
+		if (!e->adevice.recording)
+			mixer_retry_audio_device();
+		break;
 #endif
 	case SDL_EVENT_WILL_ENTER_BACKGROUND:
 #if defined(ALICEHUB_RUNTIME_MENU) || defined(__SWITCH__)
@@ -790,15 +835,28 @@ static void handle_render_event(SDL_Event *e, bool virtual_input) {
 		event_reset_input_state();
 #ifdef __ANDROID__
 		gfx_android_on_background();
+#endif
+#if defined(__ANDROID__) || defined(__SWITCH__)
 		msgskip_syncFile();
 #endif
 		mixer_pause_all(true);
 		break;
+#ifdef __ANDROID__
+	case SDL_APP_DIDENTERBACKGROUND:
+		if (SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT,
+		                   SDL_APP_DIDENTERBACKGROUND,
+		                   SDL_APP_DIDENTERBACKGROUND) == 0) {
+			SDL_PumpEvents();
+			SDL_PumpEvents();
+		}
+		break;
+#endif
 	case SDL_EVENT_DID_ENTER_FOREGROUND:
 #ifdef __ANDROID__
 		gfx_android_on_foreground();
 #endif
 		mixer_pause_all(false);
+		mixer_retry_audio_device();
 		gfx_requestRedraw();
 		break;
 	case SDL_EVENT_KEY_DOWN:
@@ -1011,7 +1069,7 @@ static void handle_render_event(SDL_Event *e, bool virtual_input) {
 #if (defined(ALICEHUB_CONTROLS) || defined(__SWITCH__)) && XSYSTEM35_SDL_VERSION == 2
 	case SDL_JOYDEVICEREMOVED:
 		if (js && SDL_JoystickInstanceID(js) == e->jdevice.which) {
-			event_remove();
+			joy_close();
 			joyinfo = 0;
 			switch_joy_buttons = 0;
 			joy_init();
@@ -1183,12 +1241,8 @@ static void keyEventProsess(SDL_KeyboardEvent *e, bool pressed) {
 	set_raw_key(code, pressed);
 }
 
-int event_get_key(void) {
-	int rt;
-	
-	get_event();
-	
-	rt = ((RawKeyInfo[KEY_UP]     || RawKeyInfo[KEY_PAD_8])       |
+static int event_get_key_nopump(void) {
+	return ((RawKeyInfo[KEY_UP]     || RawKeyInfo[KEY_PAD_8])       |
 	      ((RawKeyInfo[KEY_DOWN]  || RawKeyInfo[KEY_PAD_2]) << 1) |
 	      ((RawKeyInfo[KEY_LEFT]  || RawKeyInfo[KEY_PAD_4]) << 2) |
 	      ((RawKeyInfo[KEY_RIGHT] || RawKeyInfo[KEY_PAD_6]) << 3) |
@@ -1196,8 +1250,11 @@ int event_get_key(void) {
 	      (RawKeyInfo[KEY_SPACE ] << 5) |
 	      (RawKeyInfo[KEY_ESCAPE] << 6) |
 	      (RawKeyInfo[KEY_TAB]    << 7));
-	
-	return rt;
+}
+
+int event_get_key(void) {
+	get_event();
+	return event_get_key_nopump();
 }
 
 bool event_rawkey_down(unsigned code) {
@@ -1223,9 +1280,7 @@ void event_reset_input_state(void) {
 #endif
 }
 
-int event_get_mouse(SDL_Point *p) {
-	get_event();
-	
+static int event_get_mouse_nopump(SDL_Point *p) {
 	if (p) {
 		*p = mouse_pos;
 	}
@@ -1238,6 +1293,11 @@ int event_get_mouse(SDL_Point *p) {
 	int m1 = mouseb & (1 << 1) ? SYS35KEY_RET : 0;
 	int m2 = mouseb & (1 << 3) ? SYS35KEY_SPC : 0;
 	return m1 | m2;
+}
+
+int event_get_mouse(SDL_Point *p) {
+	get_event();
+	return event_get_mouse_nopump(p);
 }
 
 void event_get_wheel(vmvar_t *forward, vmvar_t *back) {
@@ -1253,8 +1313,7 @@ void event_clear_wheel(void) {
 	mouse_wheel_up = mouse_wheel_down = 0;
 }
 
-int event_get_joy(void) {
-	get_event();
+static int event_get_joy_nopump(void) {
 #ifdef ALICEHUB_LINUX
 	if (gc) {
 		uint32_t physical = switch_controls_gamecontroller(gc);
@@ -1269,6 +1328,16 @@ int event_get_joy(void) {
 		return joyinfo | (switch_controls_buttons(switch_joy_buttons) & 0xff);
 #endif
 	return joyinfo;
+}
+
+int event_get_joy(void) {
+	get_event();
+	return event_get_joy_nopump();
+}
+
+int event_get_input_info(void) {
+	get_event();
+	return event_get_mouse_nopump(NULL) | event_get_key_nopump() | event_get_joy_nopump();
 }
 
 void event_inject_mouse_motion(int x, int y) {
@@ -1288,18 +1357,20 @@ void event_inject_mouse_button(int sdl_button, bool pressed, int x, int y) {
 	} };
 	handle_render_event(&e, true);
 #else
-	(void)x;
-	(void)y;
+	if (x >= 0 && y >= 0) {
+		mouse_pos.x = x;
+		mouse_pos.y = y;
+	}
 	int rawkey = mouse_to_rawkey(sdl_button);
 	int agsbtn = mouse_to_agsevent(sdl_button);
-	if (pressed)
-		mouseb |= (1 << sdl_button);
-	else
-		mouseb &= ~(1 << sdl_button);
-	if (rawkey)
+	if (rawkey) {
+		if (pressed)
+			mouseb |= (1 << sdl_button);
+		else
+			mouseb &= ~(1 << sdl_button);
 		RawKeyInfo[rawkey] = pressed;
-	if (agsbtn)
 		send_agsevent(pressed ? AGSEVENT_BUTTON_PRESS : AGSEVENT_BUTTON_RELEASE, agsbtn);
+	}
 #endif
 }
 

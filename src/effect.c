@@ -601,6 +601,7 @@ static void dithering_fade_free(struct effect *eff) {
 	} else if (eff->type == EFFECT_DITHERING_WHITEOUT) {
 		SDL_SetRenderDrawColor(gfx_renderer, 255, 255, 255, 255);
 		sdl_RenderFillRect(gfx_renderer, &eff->dst_rect);
+		SDL_SetRenderDrawColor(gfx_renderer, 0, 0, 0, 255);
 	}
 	eff_finish(eff, false);
 	free(eff);
@@ -846,8 +847,8 @@ static void blind_vdraw(float progress, SDL_Rect *rect, EffectTexture *tx_new, i
 
 	int top = (step - (N - 1)) * N;
 	if (top > 0) {
-		if (top > rect->w)
-			top = rect->w;
+		if (top > rect->h)
+			top = rect->h;
 		SDL_Rect sr = {0, 0, rect->w, top};
 		if (flip)
 			flip_rect_v(&sr, rect->h);
@@ -1095,6 +1096,7 @@ static EffectTexture *blur(struct linear_blur_effect *this, EffectTexture *src, 
 	dst->rect = (SDL_Rect){0, 0, w, h};
 
 	SDL_SetRenderTarget(gfx_renderer, dst->tx);
+	SDL_SetRenderDrawColor(gfx_renderer, 0, 0, 0, 255);
 	SDL_RenderClear(gfx_renderer);
 	SDL_SetTextureBlendMode(src->tx, SDL_BLENDMODE_ADD);
 	SDL_SetTextureAlphaMod(src->tx, 127);
@@ -1133,7 +1135,7 @@ static void linear_blur_draw(struct effect *eff, float progress) {
 
 	int step = progress * LINEAR_BLUR_STEPS * 2;
 	if (step == LINEAR_BLUR_STEPS * 2) {
-		render_effect_texture(eff->tx_new, NULL, NULL);
+		render_effect_texture(eff->tx_new, NULL, &eff->dst_rect);
 		return;
 	}
 
@@ -1565,6 +1567,7 @@ static struct effect *zigzag_crossfade_new(SDL_Rect *rect, EffectTexture *old, E
 
 static void wave_warp_h(EffectTexture *src, SDL_Texture *dst, int w, int h, float amplitude, float length, float phase) {
 	SDL_SetRenderTarget(gfx_renderer, dst);
+	SDL_SetRenderDrawColor(gfx_renderer, 0, 0, 0, 255);
 	SDL_RenderClear(gfx_renderer);
 	SDL_Rect sr = {0, 0, w, 1};
 	SDL_Rect dr = {0, 0, w, 1};
@@ -1578,6 +1581,7 @@ static void wave_warp_h(EffectTexture *src, SDL_Texture *dst, int w, int h, floa
 
 static void wave_warp_v(SDL_Texture *src, SDL_Texture *dst, int w, int h, float amplitude, float length, float phase) {
 	SDL_SetRenderTarget(gfx_renderer, dst);
+	SDL_SetRenderDrawColor(gfx_renderer, 0, 0, 0, 255);
 	SDL_RenderClear(gfx_renderer);
 	SDL_Rect sr = {0, 0, 1, h};
 	SDL_Rect dr = {0, 0, 1, h};
@@ -1730,10 +1734,12 @@ static void sactamask_draw(struct effect *eff, float progress) {
 
 	// Scale the alpha value in mask and write it to the alpha channel of sf.
 	int val = 255 * progress;
-	for (int y = 0; y < this->mask->h; y++) {
+	int mh = min(this->mask->h, sf->h);
+	int mw = min(this->mask->w, sf->w);
+	for (int y = 0; y < mh; y++) {
 		uint8_t *src = PIXEL_AT(this->mask, 0, y);
 		uint8_t *dst = ALPHA_AT(sf, 0, y);
-		for (int x = 0; x < this->mask->w; x++) {
+		for (int x = 0; x < mw; x++) {
 			int i = 255 - (*src - val) * 16;
 			*dst = min(255, max(0, i));
 			src++; dst += 4;

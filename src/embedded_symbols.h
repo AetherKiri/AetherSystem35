@@ -2,6 +2,9 @@
 #pragma once
 #define bgi_read xsystem35_bgi_read
 #define effect_init xsystem35_effect_init
+#define input_reset xsystem35_input_reset
+#define mixer_handle_device_removed xsystem35_mixer_handle_device_removed
+#define mixer_retry_audio_device xsystem35_mixer_retry_audio_device
 #define mixer_init xsystem35_mixer_init
 #define msgq_dequeue xsystem35_msgq_dequeue
 #define msgq_dequeue_timeout xsystem35_msgq_dequeue_timeout

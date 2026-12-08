@@ -55,6 +55,8 @@ void mus_exit(void) {
 }
 
 void mus_reset(void) {
+	for (int i = 0; i < 16; i++)
+		prv.volval[i] = 100;
 	musbgm_reset();
 	muscd_reset();
 	if (prv.midi_valid) musmidi_reset();
@@ -246,6 +248,9 @@ void mus_mixer_fadeout_stop(int device) {
 	case MIX_CD:
 		muscd_fadestop();
 		break;
+	case MIX_MIDI:
+		musmidi_fadestart(0, 100, 0);
+		break;
 	default:
 		WARNING("(device=%d) not implemented", device);
 		break;
@@ -343,6 +348,7 @@ void mus_wav_stop(int ch) {
  *   return: 演奏時間(msec) 65535ms で飽和
  */
 int mus_wav_get_playposition(int ch) {
+	if (!prv.pcm_valid || ch < 0 || ch > 128) return 0;
 	return muspcm_getpos(ch + 1);
 }
 
@@ -356,6 +362,7 @@ int mus_wav_get_playposition(int ch) {
  *             1: する
  */
 bool mus_wav_fadeout_start(int ch, int time, int volume, int stop) {
+	if (!prv.pcm_valid || ch < 0 || ch > 128) return false;
 	if (volume == 0 && stop) {
 		muspcm_fadeout(ch + 1, time);
 		return true;
@@ -413,6 +420,7 @@ void mus_wav_waittime(int ch, int time) {
  *   return: 時間(msec) 65535ms で飽和
  */
 int mus_wav_wavtime(int ch) {
+	if (!prv.pcm_valid || ch < 0 || ch > 128) return 0;
 	return muspcm_getwavelen(ch + 1);
 }
 

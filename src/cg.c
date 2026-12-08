@@ -54,7 +54,8 @@ int cg_vspPB;
 /* cg,palette 展開フラグ (funciotn flag) */
 int cg_fflg;
 /* CGをロードした回数を書き込む変数 */
-vmvar_t *cg_loadCountVar;
+struct VarRef cg_loadCountVar;
+bool cg_loadCountVar_valid;
 /* Brightness (PD command) */
 int cg_brightness;
 
@@ -252,6 +253,18 @@ static void display_cg(cgdata *cg, int x, int y, int sprite_color, bool alpha_bl
 	ags_updateArea(x, y, cg->width, cg->height);
 }
 
+static void increment_cg_load_count(int no) {
+	if (!cg_loadCountVar_valid || no < 0)
+		return;
+	if (cg_loadCountVar.page < 0 || cg_loadCountVar.page >= 256 || !varPage[cg_loadCountVar.page].value)
+		return;
+	int slice = v_sliceSize(&cg_loadCountVar);
+	if (no + 1 >= slice)
+		return;
+	vmvar_t *base = v_resolveRef(&cg_loadCountVar);
+	base[no + 1]++;
+}
+
 /*
  * Load cg data from file or cache
  *  no: file no ( >= 0)
@@ -263,6 +276,7 @@ static cgdata *loader(int no) {
 
 	/* search in cache */
 	if (NULL != (cg = cache_get(cg_cache, &no))) {
+		increment_cg_load_count(no);
 		cg->refcnt++;
 		return cg;
 	}
@@ -271,9 +285,7 @@ static cgdata *loader(int no) {
 	if (NULL == (dfile = ald_getdata(DRIFILE_CG, no))) return NULL;
 	
 	/* update load cg counter */
-	if (cg_loadCountVar != NULL) {
-		(*(cg_loadCountVar + no + 1))++;
-	}
+	increment_cg_load_count(no);
 	
 	/* extract cg */
 	switch (check_cgformat(dfile->data)) {
@@ -343,9 +355,12 @@ void cg_init(void) {
 }
 
 void cg_reset(void) {
+	if (cg_cache)
+		cache_clear(cg_cache);
 	cg_vspPB = -1;
 	cg_fflg = 7;
-	cg_loadCountVar = NULL;
+	memset(&cg_loadCountVar, 0, sizeof(cg_loadCountVar));
+	cg_loadCountVar_valid = false;
 	cg_brightness = 255;
 	loc_policy = loc_policy0 = OFFSET_NOMOVE;
 	memset(&loc_where, 0, sizeof(loc_where));
@@ -356,6 +371,9 @@ void cg_reset(void) {
 void cg_fini(void) {
 	cache_destroy(cg_cache);
 	cg_cache = NULL;
+	free(censor_list);
+	censor_list = NULL;
+	censor_list_size = 0;
 	cg_reset();
 }
 #endif
@@ -399,9 +417,14 @@ void cg_load(int no, int flg) {
 		return;
 	}
 	
+	if (cg->type == ALCG_VSP) {
+		bank = cg_vspPB == -1 ? cg->vsp_bank : cg_vspPB;
+		if (bank < 0) bank = 0;
+		if (bank > 15) bank = 15;
+	}
+
 	/* need to set vsp bank or not */
 	if (GCMD_EXTRACTCG(cg_fflg) && cg->type == ALCG_VSP) {
-		bank = cg_vspPB == -1 ? cg->vsp_bank : cg_vspPB;
 		set_vspbank(cg->pic, bank << 4, cg->width, cg->height);
 		/* copy palettes 0 -> bank */
 		if (bank != 0) {
@@ -515,12 +538,14 @@ static uint8_t* load_cg_from_file(char *fname_utf8, int *status, long *filesize)
 
 	fseek(fp, 0L, SEEK_END);
 	*filesize = ftell(fp);
-	if (*filesize == 0) {
+	if (*filesize <= 0) {
+		fclose(fp);
 		*status = SAVE_LOADERR; return NULL;
 	}
 
-	tmp = (char *)malloc(*filesize);
+	tmp = malloc(*filesize);
 	if (tmp == NULL) {
+		fclose(fp);
 		WARNING("Out of memory");
 		*status = SAVE_LOADERR; return NULL;
 	}
@@ -568,7 +593,14 @@ int cg_load_with_filename(char *fname_utf8, int x, int y) {
 		cg = jpeg_extract(data, filesize);
 		break;
 	default:
+		clear_display_loc();
+		free(data);
 		return status;
+	}
+	free(data);
+	if (!cg) {
+		clear_display_loc();
+		return SAVE_LOADERR;
 	}
 	
 	/* load palette if not extracted */
@@ -585,9 +617,9 @@ int cg_load_with_filename(char *fname_utf8, int x, int y) {
 		p = set_display_loc(cg);
 		/* draw cg pixel */
 		display_cg(cg, p.x, p.y, -1, false);
-		/* clear display offset */
-		clear_display_loc();
 	}
+	/* clear display offset */
+	clear_display_loc();
 
 	cgdata_free(cg);
 	return status;

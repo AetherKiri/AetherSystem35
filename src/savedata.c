@@ -23,6 +23,7 @@
 
 #include "config.h"
 
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -305,9 +306,75 @@ static void writeAsdFooter(enum save_format format, FILE *fp) {
 static char *save_resolve_slot_path(int no) {
 	if (no < 0 || no >= SAVE_MAXNUMBER || !nact->files.save_fname[no])
 		return NULL;
-	return fc_resolve_existing_path(nact->files.save_fname[no]);
+	const char *canonical = nact->files.save_fname[no];
+#ifdef __SWITCH__
+	if (access(canonical, F_OK) != 0) {
+		size_t n = strlen(canonical) + 5;
+		char *bak = malloc(n);
+		if (bak) {
+			snprintf(bak, n, "%s.bak", canonical);
+			if (access(bak, F_OK) == 0)
+				rename(bak, canonical);
+			free(bak);
+		}
+	}
+#endif
+	return fc_resolve_existing_path(canonical);
 }
 
+#ifdef __SWITCH__
+static FILE *save_open_atomic_target(const char *canonical, char **tmp_out) {
+	size_t n = strlen(canonical) + 5;
+	char *tmp = malloc(n);
+	if (!tmp)
+		return NULL;
+	snprintf(tmp, n, "%s.tmp", canonical);
+	FILE *fp = fopen(tmp, "wb");
+	if (!fp) {
+		free(tmp);
+		return NULL;
+	}
+	*tmp_out = tmp;
+	return fp;
+}
+
+static bool save_commit_atomic_target(FILE *fp, const char *canonical, char *tmp, bool write_ok) {
+	bool ok = write_ok && !ferror(fp) && fflush(fp) == 0;
+	if (ok && fsync(fileno(fp)) != 0 && errno != EINVAL && errno != EROFS)
+		ok = false;
+	if (fclose(fp) != 0)
+		ok = false;
+	if (!ok) {
+		remove(tmp);
+		free(tmp);
+		return false;
+	}
+	size_t bn = strlen(canonical) + 5;
+	char *bak = malloc(bn);
+	bool had_existing = (access(canonical, F_OK) == 0);
+	bool backed_up = false;
+	if (had_existing && bak) {
+		snprintf(bak, bn, "%s.bak", canonical);
+		remove(bak);
+		backed_up = (rename(canonical, bak) == 0);
+	}
+	if (rename(tmp, canonical) != 0) {
+		if (backed_up && bak)
+			rename(bak, canonical);
+		remove(tmp);
+		free(bak);
+		free(tmp);
+		return false;
+	}
+	if (backed_up && bak)
+		remove(bak);
+	free(bak);
+	free(tmp);
+	return true;
+}
+#endif
+
+#ifndef __SWITCH__
 static bool save_prepare_write(int no) {
 	if (no < 0 || no >= SAVE_MAXNUMBER || !nact->files.save_fname[no])
 		return false;
@@ -318,6 +385,7 @@ static bool save_prepare_write(int no) {
 	}
 	return false;
 }
+#endif
 
 static void save_finalize_write(int no, bool backed_up) {
 	if (no < 0 || no >= SAVE_MAXNUMBER || !nact->files.save_fname[no])
@@ -326,11 +394,19 @@ static void save_finalize_write(int no, bool backed_up) {
 #ifndef __EMSCRIPTEN__
 	char *backup_path = NULL;
 	if (!backed_up) {
+#ifdef __SWITCH__
+		backup_path = malloc(strlen(canonical) + 5);
+		if (backup_path) {
+			strcpy(backup_path, canonical);
+			strcat(backup_path, ".bak");
+		}
+#else
 		backup_path = malloc(strlen(canonical) + 2);
 		if (backup_path) {
 			strcpy(backup_path, canonical);
 			strcat(backup_path, ".");
 		}
+#endif
 	}
 	fc_remove_case_variants(canonical, true, backup_path);
 	free(backup_path);
@@ -392,6 +468,18 @@ static int saveGameData(int no, char *buf, int size) {
 	if (no < 0 || no >= SAVE_MAXNUMBER || !nact->files.save_fname[no])
 		return SAVE_SAVEERR;
 
+#ifdef __SWITCH__
+	char *tmp_path = NULL;
+	fp = save_open_atomic_target(nact->files.save_fname[no], &tmp_path);
+	if (fp == NULL)
+		return SAVE_SAVEERR;
+	bool write_ok = (1 == fwrite(buf, size, 1, fp));
+	if (!save_commit_atomic_target(fp, nact->files.save_fname[no], tmp_path, write_ok))
+		return SAVE_SAVEERR;
+	save_finalize_write(no, true);
+	scheduleSync();
+	return SAVE_SAVEOK1;
+#else
 	bool backed_up = save_prepare_write(no);
 	fp = fopen(nact->files.save_fname[no], "wb");
 	if (fp == NULL) {
@@ -408,6 +496,7 @@ static int saveGameData(int no, char *buf, int size) {
 		scheduleSync();
 	}
 	return status;
+#endif
 }
 
 bool save_setFormat(const char *format_name) {
@@ -455,24 +544,40 @@ const char *save_get_file(int index) {
 int save_delete_file(int index) {
 	if (index < 0 || index >= SAVE_MAXNUMBER || !nact->files.save_fname[index])
 		return 0;
-	fc_remove_case_variants(nact->files.save_fname[index], false, NULL);
+	const char *canonical = nact->files.save_fname[index];
+	fc_remove_case_variants(canonical, false, NULL);
+#ifdef __SWITCH__
+	size_t n = strlen(canonical) + 5;
+	char *bak = malloc(n);
+	if (bak) {
+		snprintf(bak, n, "%s.bak", canonical);
+		remove(bak);
+		free(bak);
+	}
+#endif
 	return 1; /* とりあえず */
 }
 
 // QE command
 int save_vars_to_file(char *fname_utf8, struct VarRef *src, int cnt) {
+	if (!src || src->page < 0 || src->page >= 256 || !varPage[src->page].value || src->index < 0 || cnt <= 0)
+		return SAVE_SAVEERR;
+	int slice = v_sliceSize(src);
+	if (slice <= 0)
+		return SAVE_SAVEERR;
+
 	// FIXME: System39.exe does not truncate existing file.
 	FILE *fp = fc_open(fname_utf8, 'w');
 	if (!fp)
 		return SAVE_SAVEERR;
 
-	if (cnt > v_sliceSize(src)) {
-		WARNING("QE: array size too small (size = %d, data count = %d)", v_sliceSize(src), cnt);
-		cnt = v_sliceSize(src);
+	if (cnt > slice) {
+		WARNING("QE: array size too small (size = %d, data count = %d)", slice, cnt);
+		cnt = slice;
 	}
 
 	vmvar_t *p = v_resolveRef(src);
-	while (cnt--)
+	while (cnt-- > 0)
 		fputw(*p++, fp);
 
 	fclose(fp);
@@ -587,10 +692,13 @@ int save_copyAll(int dstno, int srcno) {
 
 /* データの一部ロード */
 int save_loadPartial(int no, struct VarRef *vref, int cnt) {
-	if (no < 0 || no >= SAVE_MAXNUMBER || !vref || vref->page < 0 || vref->page >= 256 || vref->index < 0 || cnt < 0)
+	if (no < 0 || no >= SAVE_MAXNUMBER || !vref || vref->page < 0 || vref->page >= 256 || !varPage[vref->page].value || vref->index < 0 || cnt < 0)
 		return SAVE_LOADERR;
 
-	cnt = min(cnt, v_sliceSize(vref));
+	int slice = v_sliceSize(vref);
+	if (slice < 0)
+		return SAVE_LOADERR;
+	cnt = min(cnt, slice);
 	vmvar_t *var = v_resolveRef(vref);
 	
 	int status, filesize;
@@ -614,12 +722,16 @@ int save_loadPartial(int no, struct VarRef *vref, int cnt) {
 	    (size_t)save_base->varSys[vref->page] + sizeof(asd_varPageHdr) > (size_t)filesize)
 		goto errexit;
 
+	asd_varPageHdr page_hdr;
+	memcpy(&page_hdr, saveTop + save_base->varSys[vref->page], sizeof(page_hdr));
 	size_t data_off = (size_t)save_base->varSys[vref->page] + sizeof(asd_varPageHdr);
-	size_t elem_off = (size_t)vref->index * sizeof(uint16_t);
-	size_t copy_bytes = (size_t)cnt * sizeof(uint16_t);
-	if (elem_off > (size_t)filesize - data_off || copy_bytes > (size_t)filesize - data_off - elem_off)
+	if (page_hdr.size < 0 || (size_t)page_hdr.size > (size_t)filesize - data_off)
+		goto errexit;
+	size_t page_elems = (size_t)page_hdr.size / sizeof(uint16_t);
+	if ((size_t)vref->index > page_elems || (size_t)cnt > page_elems - (size_t)vref->index)
 		goto errexit;
 
+	size_t elem_off = (size_t)vref->index * sizeof(uint16_t);
 	const uint8_t *vtop = (const uint8_t *)(saveTop + data_off + elem_off);
 	for (int i = 0; i < cnt; i++) {
 		uint16_t v;
@@ -638,10 +750,13 @@ int save_loadPartial(int no, struct VarRef *vref, int cnt) {
 
 /* データの一部セーブ */
 int save_savePartial(int no, struct VarRef *vref, int cnt) {
-	if (no < 0 || no >= SAVE_MAXNUMBER || !vref || vref->page < 0 || vref->page >= 256 || vref->index < 0 || cnt < 0 || !varPage[vref->page].saveflag)
+	if (no < 0 || no >= SAVE_MAXNUMBER || !vref || vref->page < 0 || vref->page >= 256 || !varPage[vref->page].value || vref->index < 0 || cnt < 0 || !varPage[vref->page].saveflag)
 		return SAVE_SAVEERR;
 
-	cnt = min(cnt, v_sliceSize(vref));
+	int slice = v_sliceSize(vref);
+	if (slice < 0)
+		return SAVE_SAVEERR;
+	cnt = min(cnt, slice);
 	vmvar_t *var = v_resolveRef(vref);
 	
 	int status, filesize;
@@ -661,12 +776,16 @@ int save_savePartial(int no, struct VarRef *vref, int cnt) {
 	    (size_t)save_base->varSys[vref->page] + sizeof(asd_varPageHdr) > (size_t)filesize)
 		goto errexit;
 
+	asd_varPageHdr page_hdr;
+	memcpy(&page_hdr, saveTop + save_base->varSys[vref->page], sizeof(page_hdr));
 	size_t data_off = (size_t)save_base->varSys[vref->page] + sizeof(asd_varPageHdr);
-	size_t elem_off = (size_t)vref->index * sizeof(uint16_t);
-	size_t copy_bytes = (size_t)cnt * sizeof(uint16_t);
-	if (elem_off > (size_t)filesize - data_off || copy_bytes > (size_t)filesize - data_off - elem_off)
+	if (page_hdr.size < 0 || (size_t)page_hdr.size > (size_t)filesize - data_off)
+		goto errexit;
+	size_t page_elems = (size_t)page_hdr.size / sizeof(uint16_t);
+	if ((size_t)vref->index > page_elems || (size_t)cnt > page_elems - (size_t)vref->index)
 		goto errexit;
 
+	size_t elem_off = (size_t)vref->index * sizeof(uint16_t);
 	uint8_t *vtop = (uint8_t *)(saveTop + data_off + elem_off);
 	for (int i = 0; i < cnt; i++) {
 		uint16_t v = (uint16_t)*var++;
@@ -765,6 +884,9 @@ int save_loadAll(int no) {
 		}
 	}
 
+	if (!sl_jmpFar2(save_base->scoPage - (format == SAVEFMT_XSYS35 ? 0 : 1), save_base->scoIndex))
+		goto errexit;
+
 	/* 各種データの反映 */
 	nact->sel.MsgFontSize        = save_base->selMsgSize;
 	nact->sel.MsgFontColor       = save_base->selMsgColor;
@@ -774,7 +896,6 @@ int save_loadAll(int no) {
 	nact->msg.MsgFontColor       = save_base->msgMsgColor;
 	nact->msg.WinBackgroundColor = save_base->msgBackColor;
 	nact->msg.WinFrameColor      = save_base->msgFrameColor;
-	sl_jmpFar2(save_base->scoPage - (format == SAVEFMT_XSYS35 ? 0 : 1), save_base->scoIndex);
 
 	for (int i = 0; i < SELWINMAX; i++) {
 		int j = format == SAVEFMT_XSYS35
@@ -825,8 +946,14 @@ int save_saveAll(int no) {
 	if (no < 0 || no >= SAVE_MAXNUMBER || !nact->files.save_fname[no])
 		return SAVE_SAVEERR;
 	
+#ifdef __SWITCH__
+	char *tmp_path = NULL;
+	FILE *fp = save_open_atomic_target(nact->files.save_fname[no], &tmp_path);
+	bool backed_up = true;
+#else
 	bool backed_up = save_prepare_write(no);
 	FILE *fp = fopen(nact->files.save_fname[no], "wb");
+#endif
 	if (!fp)
 		return SAVE_SAVEERR;
 	
@@ -901,14 +1028,23 @@ int save_saveAll(int no) {
 	if (ferror(fp))
 		goto errexit;
 
+#ifdef __SWITCH__
+	if (!save_commit_atomic_target(fp, nact->files.save_fname[no], tmp_path, true))
+		return SAVE_SAVEERR;
+#else
 	if (fclose(fp) != 0)
 		return SAVE_SAVEERR;
+#endif
 	save_finalize_write(no, backed_up);
 	scheduleSync();
 
 	return SAVE_SAVEOK1;
 	
  errexit:
+#ifdef __SWITCH__
+	save_commit_atomic_target(fp, nact->files.save_fname[no], tmp_path, false);
+#else
 	fclose(fp);
+#endif
 	return SAVE_SAVEERR;
 }

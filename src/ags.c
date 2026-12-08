@@ -153,6 +153,8 @@ void ags_init(const char *render_driver) {
 }
 
 void ags_remove(void) {
+	need_update = true;
+	fade_outed = false;
 	ags_autorepeat(true);
 	event_remove();
 	cursor_reset();
@@ -161,6 +163,8 @@ void ags_remove(void) {
 }
 
 void ags_reset(void) {
+	need_update = true;
+	fade_outed = false;
 	nact->ags.mouse_warp_enabled = true;
 	nact->ags.eventcb = NULL;
 	cursor_reset();
@@ -319,9 +323,13 @@ void ags_drawLine(int x0, int y0, int x1, int y1, int col) {
 	gfx_drawLine(x0, y0, x1, y1, col);
 }
 
+static bool ags_clipWorldCopy(int *sx, int *sy, int *w, int *h, int *dx, int *dy) {
+	SDL_Rect world = {0, 0, nact->ags.world_width, nact->ags.world_height};
+	return ags_clipCopyRect(&world, &world, sx, sy, dx, dy, w, h);
+}
+
 void ags_copyArea(int sx, int sy, int w, int h, int dx, int dy) {
-	if (!ags_check_param(&sx, &sy, &w, &h)) return;
-	if (!ags_check_param(&dx, &dy, &w, &h)) return;
+	if (!ags_clipWorldCopy(&sx, &sy, &w, &h, &dx, &dy)) return;
 	
 	gfx_copyArea(sx, sy, w, h, dx, dy);
 }
@@ -334,8 +342,7 @@ void ags_scaledCopyArea(int sx, int sy, int sw, int sh, int dx, int dy, int dw, 
 }
 
 void ags_copyAreaSP(int sx, int sy, int w, int h, int dx, int dy, int col) {
-	if (!ags_check_param(&sx, &sy, &w, &h)) return;
-	if (!ags_check_param(&dx, &dy, &w, &h)) return;
+	if (!ags_clipWorldCopy(&sx, &sy, &w, &h, &dx, &dy)) return;
 
 	gfx_copyAreaSP(sx, sy, w, h, dx, dy, col);
 }
@@ -455,13 +462,12 @@ int ags_drawString(int x, int y, const char *src, int col, int size, SDL_Rect *r
 		gfx_drawString(x +1, y +1, utf8, nact->ags.text_decoration_color, font);
 		adj.x = 0; adj.y = 0; adj.w = 1; adj.h = 1;
 		break;
-	case TEXT_DECORATION_OUTLINE:
-		gfx_drawString(x -1, y, utf8, nact->ags.text_decoration_color, font);
-		gfx_drawString(x +1, y, utf8, nact->ags.text_decoration_color, font);
-		gfx_drawString(x, y -1, utf8, nact->ags.text_decoration_color, font);
-		gfx_drawString(x, y +1, utf8, nact->ags.text_decoration_color, font);
+	case TEXT_DECORATION_OUTLINE: {
+		static const SDL_Point offsets[4] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+		gfx_drawStringMulti(x, y, utf8, nact->ags.text_decoration_color, font, offsets, 4);
 		adj.x = -1; adj.y = -1; adj.w = 2; adj.h = 2;
 		break;
+	}
 	case TEXT_DECORATION_BOLD_HORIZONTAL:
 		gfx_drawString(x +1, y, utf8, col, font);
 		adj.x = 0; adj.y = 0; adj.w = 1; adj.h = 0;
@@ -474,14 +480,12 @@ int ags_drawString(int x, int y, const char *src, int col, int size, SDL_Rect *r
 		gfx_drawString(x +1, y +1, utf8, col, font);
 		adj.x = 0; adj.y = 0; adj.w = 1; adj.h = 1;
 		break;
-	case TEXT_DECORATION_DROP_SHADOW_OUTLINE:
-		gfx_drawString(x -1, y   , utf8, nact->ags.text_decoration_color, font);
-		gfx_drawString(x +1, y   , utf8, nact->ags.text_decoration_color, font);
-		gfx_drawString(x   , y -1, utf8, nact->ags.text_decoration_color, font);
-		gfx_drawString(x   , y +1, utf8, nact->ags.text_decoration_color, font);
-		gfx_drawString(x +2, y +2, utf8, nact->ags.text_decoration_color, font);
+	case TEXT_DECORATION_DROP_SHADOW_OUTLINE: {
+		static const SDL_Point offsets[5] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {2, 2}};
+		gfx_drawStringMulti(x, y, utf8, nact->ags.text_decoration_color, font, offsets, 5);
 		adj.x = -1; adj.y = -1; adj.w = 3; adj.h = 3;
 		break;
+	}
 	}
 	SDL_Rect r = gfx_drawString(x, y, utf8, col, font);
 	if (rect_out) {
@@ -519,8 +523,7 @@ void ags_drawCg(cgdata *cg, int x, int y, int brightness, int sprite_color, bool
 void ags_copyArea_shadow(int sx, int sy, int w, int h, int dx, int dy) {
 	if (nact->ags.world_depth == 8) return;
 	
-	if (!ags_check_param(&sx, &sy, &w, &h)) return;
-	if (!ags_check_param(&dx, &dy, &w, &h)) return;
+	if (!ags_clipWorldCopy(&sx, &sy, &w, &h, &dx, &dy)) return;
 	
 	gfx_copyAreaSP16_shadow(sx, sy, w, h, dx, dy, 255);
 }
@@ -528,8 +531,7 @@ void ags_copyArea_shadow(int sx, int sy, int w, int h, int dx, int dy) {
 void ags_copyArea_transparent(int sx, int sy, int w, int h, int dx, int dy, int col) {
 	if (nact->ags.world_depth == 8) return;
 
-	if (!ags_check_param(&sx, &sy, &w, &h)) return;
-	if (!ags_check_param(&dx, &dy, &w, &h)) return;
+	if (!ags_clipWorldCopy(&sx, &sy, &w, &h, &dx, &dy)) return;
 	
 	gfx_copyAreaSP(sx, sy, w, h, dx, dy, col);
 }
@@ -537,8 +539,7 @@ void ags_copyArea_transparent(int sx, int sy, int w, int h, int dx, int dy, int 
 void ags_copyArea_alphaLevel(int sx, int sy, int w, int h, int dx, int dy, int lv) {
 	if (nact->ags.world_depth == 8) return;
 
-	if (!ags_check_param(&sx, &sy, &w, &h)) return;
-	if (!ags_check_param(&dx, &dy, &w, &h)) return;
+	if (!ags_clipWorldCopy(&sx, &sy, &w, &h, &dx, &dy)) return;
 	
 	gfx_copyAreaSP16_alphaLevel(sx, sy, w, h, dx, dy, lv);
 }
@@ -546,8 +547,7 @@ void ags_copyArea_alphaLevel(int sx, int sy, int w, int h, int dx, int dy, int l
 void ags_copyArea_alphaBlend(int sx, int sy, int w, int h, int dx, int dy, int lv) {
 	if (nact->ags.world_depth == 8) return;
 
-	if (!ags_check_param(&sx, &sy, &w, &h)) return;
-	if (!ags_check_param(&dx, &dy, &w, &h)) return;
+	if (!ags_clipWorldCopy(&sx, &sy, &w, &h, &dx, &dy)) return;
 	
 	gfx_copyAreaSP16_alphaBlend(sx, sy, w, h, dx, dy, lv);
 }
@@ -562,8 +562,7 @@ SDL_Rect ags_floodFill(int x, int y, int col) {
 void ags_copyFromAlpha(int sx, int sy, int w, int h, int dx, int dy, ALPHA_DIB_COPY_TYPE flg) {
 	if (nact->ags.world_depth == 8) return;
 
-	if (!ags_check_param(&sx, &sy, &w, &h)) return;
-	if (!ags_check_param(&dx, &dy, &w, &h)) return;
+	if (!ags_clipWorldCopy(&sx, &sy, &w, &h, &dx, &dy)) return;
 	
 	gfx_copy_from_alpha(sx, sy, w, h, dx, dy, flg);
 }
@@ -571,8 +570,7 @@ void ags_copyFromAlpha(int sx, int sy, int w, int h, int dx, int dy, ALPHA_DIB_C
 void ags_copyToAlpha(int sx, int sy, int w, int h, int dx, int dy, ALPHA_DIB_COPY_TYPE flg) {
 	if (nact->ags.world_depth == 8) return;
 
-	if (!ags_check_param(&sx, &sy, &w, &h)) return;
-	if (!ags_check_param(&dx, &dy, &w, &h)) return;
+	if (!ags_clipWorldCopy(&sx, &sy, &w, &h, &dx, &dy)) return;
 	
 	gfx_copy_to_alpha(sx, sy, w, h, dx, dy, flg);
 }
@@ -604,8 +602,7 @@ void ags_alpha_setLevel(int x, int y, int w, int h, int lv) {
 void ags_alpha_copyArea(int sx, int sy, int w, int h, int dx, int dy) {
 	if (nact->ags.world_depth == 8) return;
 	
-	if (!ags_check_param(&sx, &sy, &w, &h)) return;
-	if (!ags_check_param(&dx, &dy, &w, &h)) return;
+	if (!ags_clipWorldCopy(&sx, &sy, &w, &h, &dx, &dy)) return;
 	
 	alpha_copy_area(nact->ags.dib, sx, sy, w, h, dx, dy);
 }
@@ -616,11 +613,15 @@ void ags_alpha_getPixel(int x, int y, vmvar_t *pic) {
 	if (!ags_check_param_xy(&x, &y)) {
 		*pic = 0;
 	} else {
-		alpha_get_pixel(nact->ags.dib, x, y, (uint8_t *)pic);
+		uint8_t a = 0;
+		alpha_get_pixel(nact->ags.dib, x, y, &a);
+		*pic = a;
 	}
 }
 
 void ags_alpha_setPixel(int x, int y, int w, int h, uint8_t *b) {
+	if (nact->ags.world_depth == 8 || !nact->ags.dib || !nact->ags.dib->alpha)
+		return;
 	int savex, savey, savew, offset;
 	
 	savex = x;
@@ -707,7 +708,7 @@ void ags_whiteIn(int rate, bool flag) {
 void ags_whiteOut(int rate, bool flag) {
 	if (need_update && !fade_outed) {
 		int duration = rate * 16 * 1000 / 60;
-		fade(duration, flag, nact->ags.world_depth == 8 ? EFFECT_WHITEIN : EFFECT_DITHERING_WHITEOUT);
+		fade(duration, flag, nact->ags.world_depth == 8 ? EFFECT_WHITEOUT : EFFECT_DITHERING_WHITEOUT);
 	}
 	fade_outed = true;
 
@@ -758,7 +759,7 @@ void ags_setCursorLocation(int x, int y, bool is_dibgeo, bool for_selection) {
 #else
 	if (nact->ags.mouse_warp_enabled) {
 		SDL_Point p;
-		sys_getMouseInfo(&p, is_dibgeo);
+		sys_getMouseInfo(&p, false);
 		int dx = x - p.x;
 		int dy = y - p.y;
 		for (int i = 1; i < 8; i++) {

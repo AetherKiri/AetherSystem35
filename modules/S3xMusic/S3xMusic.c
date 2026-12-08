@@ -80,9 +80,10 @@ static void FadePlay(void) {
 	int loop_count = getCaliValue();  // 0 = infinite
 
 	if (ch == 0) {
-		musbgm_play(current_no, fadein_time, volume, loop_count);
+		musbgm_play(current_no, fadein_time / 10, volume, loop_count);
 	} else {
-		muspcm_start(SLOT, loop_count == 0 ? -1 : loop_count);
+		muspcm_setvol(SLOT, volume);
+		muspcm_start(SLOT, loop_count);
 	}
 	TRACE("S3xMusic.FadePlay %d, %d, %d, %d:", ch, fadein_time, volume, loop_count);
 }
@@ -235,4 +236,8 @@ static const ModuleFunc functions[] = {
 	{"sleep", music_sleep},
 };
 
-const Module module_S3xMusic = {"S3xMusic", functions, sizeof(functions) / sizeof(ModuleFunc)};
+static void S3xMusic_reset(void) {
+	current_no = 0;
+}
+
+const Module module_S3xMusic = {"S3xMusic", functions, sizeof(functions) / sizeof(ModuleFunc), S3xMusic_reset};

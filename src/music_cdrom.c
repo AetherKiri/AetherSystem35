@@ -119,7 +119,11 @@ bool muscd_init(void) {
 bool muscd_init_bgm(DRIFILETYPE type, int base_no) {
 	muscd_exit();
 	prv.cddev = &cdrom_bgm;
-	return musbgm_init(type, base_no);
+	if (!musbgm_init(type, base_no))
+		return false;
+	int maxno = ald_get_maxno(type);
+	prv.cd_maxtrk = (maxno > base_no) ? (maxno - base_no + 1) : 0;
+	return true;
 }
 
 void muscd_exit(void) {
@@ -146,8 +150,14 @@ void muscd_reset(void) {
 bool muscd_start(int trk, int loop) {
 	if (!prv.cddev)
 		return false;
-	if (trk == prv.cd_current_track)
-		return true;
+	if (trk == prv.cd_current_track) {
+		cd_time info;
+		if (prv.cddev->getpos(&info)) {
+			reset_cd_fade();
+			return true;
+		}
+		prv.cd_current_track = 0;
+	}
 	prv.cddev->stop();
 	reset_cd_fade();
 

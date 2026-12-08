@@ -18,6 +18,7 @@ struct xsystem35_host {
     int (*checkpoint)(void *user);
     void (*text_input)(void *user, int active);
     void (*log)(void *user, int level, const char *message);
+    const char *encoding_override; /* Optional -encoding value, applied after the game profile. */
 };
 
 int xsystem35_host_run(const struct xsystem35_host *host, const char *root,

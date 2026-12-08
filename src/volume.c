@@ -22,10 +22,14 @@
 
 #include "config.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdlib.h>
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -97,7 +101,7 @@ void volume_init(void) {
 	vval_max=0;
 	global_mute=false;
 	int i;
-	char fn[256];
+	char fn[PATH_MAX];
 	int nvalancer = 0;
 
 	for (i = 0; i < MAXVOLCH; i++) {
@@ -111,10 +115,10 @@ void volume_init(void) {
 		char s[256], s1[256];
 		while (fgets(s, 255, fp) != NULL) {
 			s1[0] = '\0';
-			sscanf(s, "VolumeValancer[%d] = \"%s", &i, s1);
+			if (sscanf(s, "VolumeValancer[%d] = \"%255[^\"]\"", &i, s1) != 2)
+				continue;
 			if (s1[0] == '\0') continue;
 			if (i >= MAXVOLCH || i < 0) continue;
-			s1[strlen(s1)-1] = '\0'; // remove last '"'
 			if (!sys_isCharacterEncodingLocked() && nact->encoding == SHIFT_JIS && cjk_looks_like_gbk((const uint8_t *)s1)) {
 				sys_setDefaultCharacterEncoding(GBK, false);
 			}
@@ -146,7 +150,7 @@ void volume_init(void) {
 	}
 
 	// Load Volume.sav if it exists.
-	snprintf(fn, sizeof(fn) -1, "%s/Volume.sav", nact->files.save_path);
+	snprintf(fn, sizeof(fn), "%s/Volume.sav", nact->files.save_path);
 	if (NULL != (fp = fopen(fn, "rb"))) {
 		uint8_t header[2];
 		if (fread(header, 1, 2, fp) == 2) {
@@ -157,7 +161,7 @@ void volume_init(void) {
 					break;
 				if (i >= MAXVOLCH)
 					continue;
-				vval[i].vol = ch.volume;
+				vval[i].vol = ch.volume <= 100 ? ch.volume : 100;
 				vval[i].mute = ch.mute;
 			}
 		}
@@ -168,9 +172,9 @@ void volume_init(void) {
 }
 
 static void volume_save(void) {
-	char fn[256];
+	char fn[PATH_MAX];
 
-	snprintf(fn, sizeof(fn) -1, "%s/Volume.sav", nact->files.save_path);
+	snprintf(fn, sizeof(fn), "%s/Volume.sav", nact->files.save_path);
 	FILE *fp = fopen(fn, "wb");
 	if (!fp) {
 		WARNING("Failed to save Volume.sav");

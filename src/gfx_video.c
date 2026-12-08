@@ -279,13 +279,22 @@ void gfx_android_on_pre_swap(void) {
 #ifdef __ANDROID__
 	if (s_last_frame_end_ns > 0 &&
 	    s_pfn_egl_pres_time && s_pfn_egl_cur_dpy && s_pfn_egl_cur_surf) {
+		static bool s_high_hz_cached = false;
+		static int64_t s_high_hz_checked_ns = 0;
 		int64_t now_ns = android_monotonic_ns();
-		int64_t present_ns = s_last_frame_end_ns + 15500000LL;
-		if (now_ns > 0 && present_ns > now_ns && (present_ns - now_ns) < 25000000LL) {
-			void *dpy = s_pfn_egl_cur_dpy();
-			void *surf = dpy ? s_pfn_egl_cur_surf(EGL_DRAW_SURFACE_ENUM) : NULL;
-			if (dpy && surf)
-				s_pfn_egl_pres_time(dpy, surf, present_ns);
+		if (gfx_window && (s_high_hz_checked_ns == 0 || (now_ns - s_high_hz_checked_ns) >= 2000000000LL)) {
+			s_high_hz_checked_ns = now_ns;
+			SDL_DisplayMode dm;
+			s_high_hz_cached = (sdl_GetCurrentDisplayMode(&dm) && dm.refresh_rate >= 105);
+		}
+		if (s_high_hz_cached) {
+			int64_t present_ns = s_last_frame_end_ns + 12000000LL;
+			if (now_ns > 0 && present_ns > now_ns && (present_ns - now_ns) < 25000000LL) {
+				void *dpy = s_pfn_egl_cur_dpy();
+				void *surf = dpy ? s_pfn_egl_cur_surf(EGL_DRAW_SURFACE_ENUM) : NULL;
+				if (dpy && surf)
+					s_pfn_egl_pres_time(dpy, surf, present_ns);
+			}
 		}
 	}
 #endif
@@ -347,12 +356,19 @@ int gfx_Initialize(const char *render_driver) {
 }
 
 void gfx_Remove(void) {
+	gfx_resetDrawState();
 #ifdef ALICEHUB_IOS
 	alicehub_ios_set_background_hook(NULL);
+	alicehub_ios_set_audio_retry_hook(NULL);
 #endif
 #ifdef __ANDROID__
 	android_perf_pacing_fini();
 #endif
+	if (gfx_dibinfo) {
+		free(gfx_dibinfo->alpha);
+		free(gfx_dibinfo);
+		gfx_dibinfo = NULL;
+	}
 	if (gfx_palette)
 		SDL_DestroyPalette(gfx_palette);
 	if (main_surface)
@@ -399,6 +415,8 @@ static void ios_background_changed(SDL_bool backgrounded) {
 		msgskip_syncFile();
 	}
 	mixer_pause_all(backgrounded);
+	if (!backgrounded)
+		mixer_retry_audio_device();
 }
 #endif
 
@@ -435,6 +453,9 @@ static void window_init(const char *render_driver) {
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
 	flags |= SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_ALLOW_HIGHDPI;
 #endif
+#ifdef __SWITCH__
+	flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+#endif
 #ifdef __ANDROID__
 	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
 	SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE_PAUSEAUDIO, "1");
@@ -454,6 +475,7 @@ static void window_init(const char *render_driver) {
 	gfx_renderer = sdl_CreateRenderer(gfx_window);
 #ifdef ALICEHUB_IOS
 	alicehub_ios_set_background_hook(ios_background_changed);
+	alicehub_ios_set_audio_retry_hook(mixer_retry_audio_device);
 	alicehub_ios_prepare_window(gfx_window);
 #endif
 #if XSYSTEM35_SDL_VERSION == 3
@@ -578,7 +600,7 @@ SDL_Surface *gfx_createSurfaceView(SDL_Surface *sf, int x, int y, int w, int h) 
 }
 
 void gfx_setFullscreen(bool on) {
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED) && !defined(ALICEHUB_IOS)
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !defined(ALICEHUB_IOS) && !defined(__SWITCH__) && !defined(XSYSTEM35_EMBEDDED)
 	if (on == gfx_fullscreen)
 		return;
 	sdl_SetWindowFullscreen(gfx_window, on);
@@ -600,7 +622,7 @@ void gfx_setViewSize(int w, int h) {
 	view_w = w;
 	view_h = h;
 
-#if !defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED) && !defined(ALICEHUB_IOS)
+#if !defined(__ANDROID__) && !defined(ALICEHUB_IOS) && !defined(__SWITCH__) && !defined(XSYSTEM35_EMBEDDED)
 	sdl_SetWindowContentSize(gfx_window, w, h);
 #endif
 #ifdef XSYSTEM35_EMBEDDED
@@ -617,6 +639,23 @@ void gfx_setViewSize(int w, int h) {
 #ifdef __EMSCRIPTEN__
 	EM_ASM( xsystem35.shell.windowSizeChanged(); );
 #endif
+}
+
+void gfx_handleRenderReset(void) {
+	if (!gfx_renderer || view_w <= 0 || view_h <= 0)
+		return;
+	sdl_SetRenderLogicalPresentation(gfx_renderer, view_w, view_h, gfx_integer_scaling);
+	if (gfx_texture) {
+		SDL_DestroyTexture(gfx_texture);
+		gfx_texture = NULL;
+	}
+	gfx_texture = SDL_CreateTexture(
+		gfx_renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, view_w, view_h);
+	if (gfx_texture && main_surface && nact->ags.view_area.w > 0 && nact->ags.view_area.h > 0) {
+		gfx_updateAll(&nact->ags.view_area);
+	} else {
+		gfx_requestRedraw();
+	}
 }
 
 void gfx_setIntegerScaling(bool enable) {
