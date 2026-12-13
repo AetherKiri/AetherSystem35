@@ -22,8 +22,10 @@
 /* $Id: xsystem35.c,v 1.77 2003/11/16 15:29:52 chikama Exp $ */
 
 #include "config.h"
-#ifdef ALICEHUB_IOS
+#if defined(ALICEHUB_IOS) || defined(ALICEHUB_LINUX)
 #include "escalayer_modifier.h"
+#endif
+#ifdef ALICEHUB_IOS
 #include "xsystem35_main.h"
 #include <setjmp.h>
 #endif
@@ -791,6 +793,58 @@ static bool switch_open_game_resources(const char *save_dir)
 }
 #endif
 
+#ifdef __ANDROID__
+#if XSYSTEM35_SDL_VERSION == 2
+static SDL_LogOutputFunction sys35_prev_sdl_log_fn = NULL;
+static void *sys35_prev_sdl_log_ud = NULL;
+static bool sys35_sdl_log_hooked = false;
+
+static const char *sys35_sdl_prio_str(SDL_LogPriority prio) {
+	switch (prio) {
+	case SDL_LOG_PRIORITY_VERBOSE:  return "VERBOSE";
+	case SDL_LOG_PRIORITY_DEBUG:    return "DEBUG";
+	case SDL_LOG_PRIORITY_INFO:     return "INFO";
+	case SDL_LOG_PRIORITY_WARN:     return "WARN";
+	case SDL_LOG_PRIORITY_ERROR:    return "ERROR";
+	case SDL_LOG_PRIORITY_CRITICAL: return "FATAL";
+	default:                        return "INFO";
+	}
+}
+
+static void sys35_sdl_log_cb(void *userdata, int category, SDL_LogPriority priority, const char *message) {
+	(void)userdata;
+	if (sys35_prev_sdl_log_fn)
+		sys35_prev_sdl_log_fn(sys35_prev_sdl_log_ud, category, priority, message);
+	if (message && *message)
+		sys35_full_log_write("SDL2", sys35_sdl_prio_str(priority), message);
+}
+
+static void sys35_android_init_dev_logging(int argc, char **argv) {
+	const char *full_log = getenv("ALICEHUB_FULL_LOG_PATH");
+	const char *sdl_verbose = getenv("ALICEHUB_SDL_VERBOSE");
+	const char *verbose = getenv("ALICEHUB_VERBOSE_LOG");
+	if (sdl_verbose && !strcmp(sdl_verbose, "1")) {
+		SDL_LogSetAllPriority(SDL_LOG_PRIORITY_VERBOSE);
+	} else if (verbose && !strcmp(verbose, "1")) {
+		SDL_LogSetAllPriority(SDL_LOG_PRIORITY_INFO);
+	}
+	if (full_log && *full_log) {
+		if (!sys35_sdl_log_hooked) {
+			SDL_LogGetOutputFunction(&sys35_prev_sdl_log_fn, &sys35_prev_sdl_log_ud);
+			SDL_LogSetOutputFunction(sys35_sdl_log_cb, NULL);
+			sys35_sdl_log_hooked = true;
+		}
+		char banner[512];
+		snprintf(banner, sizeof(banner),
+			"=== xsystem35 session start (version=%s pid=%d argc=%d) ===",
+			VERSION, (int)getpid(), argc);
+		(void)argv;
+		sys35_full_log_write("xsystem35", "INFO", banner);
+	}
+}
+#endif
+#endif
+
 #ifdef XSYSTEM35_EMBEDDED
 int xsystem35_main(int argc, char **argv) {
 #elif defined(ALICEHUB_IOS)
@@ -807,6 +861,9 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 	sdl_main_entered = true;
+#if XSYSTEM35_SDL_VERSION == 2
+	sys35_android_init_dev_logging(argc, argv);
+#endif
 #endif
 #if defined(HAVE_SIGACTION) && !defined(XSYSTEM35_EMBEDDED)
 	sys_set_signalhandler(SIGINT, SIG_IGN);
@@ -817,6 +874,7 @@ int main(int argc, char **argv) {
 		if (game_dir && *game_dir)
 			switch_controls_load("xsystem35", game_dir);
 	}
+	escalayer_modifier_reset(true);
 #endif
 	
 #ifdef __SWITCH__

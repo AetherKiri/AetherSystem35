@@ -32,6 +32,15 @@ struct SDL_Point;
 extern void msg_init();
 extern void msg_setFontSize(int size);
 extern void msg_putMessage(const char *msg);
+#if defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)
+extern void msg_prefetchAinMessages(int start_idx);
+extern void msg_prefetchUpcoming(void);
+extern bool msg_hasPendingInjectParagraph(void);
+extern void msg_flushInjectParagraph(bool next_is_a);
+extern bool msg_hasPendingAsyncInjectSwap(void);
+extern bool msg_pollAsyncInjectSwap(void);
+extern void msg_cancelAsyncInjectSwap(void);
+#endif
 extern void msg_nextLine();
 extern void msg_nextPage(bool clear);
 extern void msg_hitAnyKey();
