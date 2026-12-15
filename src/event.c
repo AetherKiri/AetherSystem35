@@ -881,6 +881,10 @@ static void handle_render_event(SDL_Event *e, bool virtual_input) {
 #endif
 		break;
 	case SDL_EVENT_MOUSE_MOTION:
+#ifdef SDL_TOUCH_MOUSEID
+		if (!virtual_input && e->motion.which == SDL_TOUCH_MOUSEID)
+			break;
+#endif
 		event_set_mouse_internal_location(e->motion.x, e->motion.y);
 #ifdef _WIN32
 		win_menu_onMouseMotion(e->motion.x, e->motion.y);
@@ -899,6 +903,10 @@ static void handle_render_event(SDL_Event *e, bool virtual_input) {
 		}
 
 	case SDL_EVENT_MOUSE_BUTTON_DOWN:
+#ifdef SDL_TOUCH_MOUSEID
+		if (!virtual_input && e->button.which == SDL_TOUCH_MOUSEID)
+			break;
+#endif
 #ifdef XSYSTEM35_EMBEDDED
 		event_set_mouse_internal_location(e->button.x, e->button.y);
 #endif
@@ -908,6 +916,10 @@ static void handle_render_event(SDL_Event *e, bool virtual_input) {
 		break;
 
 	case SDL_EVENT_MOUSE_BUTTON_UP:
+#ifdef SDL_TOUCH_MOUSEID
+		if (!virtual_input && e->button.which == SDL_TOUCH_MOUSEID)
+			break;
+#endif
 		mouseb &= (0xffffffff ^ (1 << e->button.button));
 		RawKeyInfo[mouse_to_rawkey(e->button.button)] = false;
 		send_agsevent(AGSEVENT_BUTTON_RELEASE, mouse_to_agsevent(e->button.button));
@@ -1280,6 +1292,25 @@ void event_reset_input_state(void) {
 #endif
 }
 
+bool event_is_touch_button_active(void) {
+	return touch_applied_button != 0 || touch_gesture_left_down ||
+	       touch_gesture_right_down || nr_touch_btn_queue > 0;
+}
+
+void event_drain_stale_input_after_wait(void) {
+	SDL_PumpEvents();
+	SDL_FlushEvent(SDL_EVENT_FINGER_DOWN);
+	SDL_FlushEvent(SDL_EVENT_FINGER_UP);
+	SDL_FlushEvent(SDL_EVENT_FINGER_MOTION);
+	SDL_FlushEvent(SDL_EVENT_MOUSE_BUTTON_DOWN);
+	SDL_FlushEvent(SDL_EVENT_MOUSE_BUTTON_UP);
+	reset_touch_input_state(false);
+	mouseb = 0;
+	RawKeyInfo[KEY_MOUSE_LEFT] = false;
+	RawKeyInfo[KEY_MOUSE_MIDDLE] = false;
+	RawKeyInfo[KEY_MOUSE_RIGHT] = false;
+}
+
 static int event_get_mouse_nopump(SDL_Point *p) {
 	if (p) {
 		*p = mouse_pos;
@@ -1314,6 +1345,29 @@ void event_clear_wheel(void) {
 }
 
 static int event_get_joy_nopump(void) {
+#ifdef ALICEHUB_WINDOWS
+	if (windows_controls_profile()) {
+		uint32_t physical = 0;
+		if (gc) {
+			physical = switch_controls_gamecontroller(gc);
+			physical |= windows_controls_stick(
+				SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTX),
+				SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTY));
+		} else if (js && SDL_JoystickGetAttached(js)) {
+			physical = switch_joy_buttons;
+			if (SDL_JoystickNumAxes(js) >= 2)
+				physical |= windows_controls_stick(SDL_JoystickGetAxis(js, 0), SDL_JoystickGetAxis(js, 1));
+			if (SDL_JoystickNumHats(js) > 0) {
+				Uint8 hat = SDL_JoystickGetHat(js, 0);
+				if (hat & SDL_HAT_UP) physical |= 1u << CP_UP;
+				if (hat & SDL_HAT_DOWN) physical |= 1u << CP_DOWN;
+				if (hat & SDL_HAT_LEFT) physical |= 1u << CP_LEFT;
+				if (hat & SDL_HAT_RIGHT) physical |= 1u << CP_RIGHT;
+			}
+		}
+		return switch_controls_buttons(physical) & 0xff;
+	}
+#endif
 #ifdef ALICEHUB_LINUX
 	if (gc) {
 		uint32_t physical = switch_controls_gamecontroller(gc);

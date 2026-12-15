@@ -20,6 +20,10 @@
 #ifndef __TEXTHOOK__
 #define __TEXTHOOK__
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
 enum texthook_mode {
 	TEXTHOOK_NONE,
 	TEXTHOOK_PRINT,
@@ -32,5 +36,19 @@ void texthook_message(const char *m);
 void texthook_newline(void);
 void texthook_nextpage(void);
 void texthook_keywait(void);
+#ifdef ALICEHUB_WINDOWS
+bool texthook_windows_is_inject_enabled(void);
+char *texthook_windows_translate_for_inject(const char *utf8, bool cache_only);
+#endif
+#if defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)
+void texthook_android_set_capture_enabled(bool enabled);
+uint8_t *texthook_android_poll_captured(int64_t after_seq, size_t *out_len);
+bool texthook_android_is_inject_enabled(void);
+bool texthook_android_is_prefetch_enabled(void);
+char *texthook_android_begin_inject(const char *utf8, bool cache_only, bool *out_pending);
+char *texthook_android_poll_inject(const char *utf8, bool *out_still_running);
+char *texthook_android_translate_for_inject(const char *utf8, bool cache_only);
+void texthook_android_prefetch_batch(const char *payload_utf8, size_t len, bool blocking);
+#endif
 
 #endif /* __TEXTHOOK__ */

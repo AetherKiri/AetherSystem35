@@ -33,6 +33,7 @@
 #include "input.h"
 #include "msgskip.h"
 #include "message.h"
+#include "texthook.h"
 #include "utfsjis.h"
 #include "selection.h"
 
@@ -75,6 +76,51 @@ static int default_element;
 static int last_selected_element;
 /* キーボードによる選択操作用 */
 static int keymode = 0;
+#if (defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)) || defined(ALICEHUB_WINDOWS)
+/* 翻译后的选项文本缓存（用于高亮重绘及宽度截断） */
+static char *sel_tr_utf[ELEMENT_MAX];
+
+static void sel_clear_translated(void) {
+	for (int i = 0; i < ELEMENT_MAX; i++) {
+		free(sel_tr_utf[i]);
+		sel_tr_utf[i] = NULL;
+	}
+}
+
+static void sel_draw_utf8_clamped(int x, int y, const char *utf8, int col, int size, int max_w) {
+	if (!utf8 || !*utf8) return;
+	if (max_w <= 0) {
+		ags_drawStringUtf8(x, y, utf8, col, size, NULL);
+		return;
+	}
+	int est_w_acc = 0;
+	const char *p = utf8;
+	while (*p) {
+		unsigned char b = (unsigned char)*p;
+		size_t clen = 1;
+		if ((b & 0xe0) == 0xc0 && p[1]) clen = 2;
+		else if ((b & 0xf0) == 0xe0 && p[1] && p[2]) clen = 3;
+		else if ((b & 0xf8) == 0xf0 && p[1] && p[2] && p[3]) clen = 4;
+		int est_w = (b < 0x80) ? (size / 2) : size;
+		if (est_w_acc > 0 && est_w_acc + est_w > max_w)
+			break;
+		est_w_acc += est_w;
+		p += clen;
+	}
+	if (!*p) {
+		ags_drawStringUtf8(x, y, utf8, col, size, NULL);
+		return;
+	}
+	size_t keep = (size_t)(p - utf8);
+	if (keep == 0) return;
+	char buf[512];
+	if (keep >= sizeof(buf))
+		keep = sizeof(buf) - 1;
+	memcpy(buf, utf8, keep);
+	buf[keep] = '\0';
+	ags_drawStringUtf8(x, y, buf, col, size, NULL);
+}
+#endif
 
 
 /**************** Private Instance Methods **********************/
@@ -314,6 +360,77 @@ static void init_selwindow() {
 		NOTICE("frameType is Default");
 		break;
 	}
+#if (defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)) || defined(ALICEHUB_WINDOWS)
+	sel_clear_translated();
+#ifdef ALICEHUB_WINDOWS
+	if (texthook_windows_is_inject_enabled() && regnum > 0) {
+		bool cache_only = false;
+#else
+	if (texthook_android_is_inject_enabled() && regnum > 0) {
+#endif
+		char *utfs[ELEMENT_MAX];
+#if defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)
+		size_t total = 0;
+		int valid_cnt = 0;
+#endif
+		for (i = 0; i < regnum; i++) {
+			utfs[i] = (elm[i][0] != '\0') ? toUTF8(elm[i]) : NULL;
+#if defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)
+			if (utfs[i] && utfs[i][0] != '\0') {
+				total += strlen(utfs[i]) + (valid_cnt > 0 ? 1 : 0);
+				valid_cnt++;
+			}
+#endif
+		}
+#if defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)
+		if (total > 0) {
+			char *payload = (char *)malloc(total);
+			if (payload) {
+				size_t off = 0;
+				int emitted = 0;
+				for (i = 0; i < regnum; i++) {
+					if (!utfs[i] || utfs[i][0] == '\0')
+						continue;
+					if (emitted > 0)
+						payload[off++] = (char)0x1e;
+					size_t l = strlen(utfs[i]);
+					memcpy(payload + off, utfs[i], l);
+					off += l;
+					emitted++;
+				}
+				texthook_android_prefetch_batch(payload, off, true);
+				free(payload);
+			}
+		}
+#endif
+		for (i = 0; i < regnum; i++) {
+			TRACE_MESSAGE("%d:%s\n", i + 1, elm[i]);
+			char *tr_utf = (utfs[i] && utfs[i][0] != '\0')
+#ifdef ALICEHUB_WINDOWS
+				? texthook_windows_translate_for_inject(utfs[i], cache_only)
+#else
+				? texthook_android_translate_for_inject(utfs[i], false)
+#endif
+				: NULL;
+			if (tr_utf && tr_utf[0] != '\0') {
+				for (char *p = tr_utf; *p; p++) {
+					if (*p == '\r' || *p == '\n') *p = ' ';
+				}
+				sel_tr_utf[i] = tr_utf;
+				sel_draw_utf8_clamped(r.x + 2, r.y + i * (sel.MsgFontSize + 2) + 2,
+						      tr_utf, sel.MsgFontColor, sel.MsgFontSize, r.w - 4);
+			} else {
+#ifdef ALICEHUB_WINDOWS
+				if (utfs[i] && *utfs[i])
+					cache_only = true;
+#endif
+				free(tr_utf);
+				ags_drawString(r.x + 2, r.y + i * (sel.MsgFontSize + 2) + 2, elm[i], sel.MsgFontColor, sel.MsgFontSize, NULL);
+			}
+			free(utfs[i]);
+		}
+	} else
+#endif
 	for (i = 0; i < regnum; i++) {
 		TRACE_MESSAGE("%d:%s\n", i +1, elm[i]);
 		ags_drawString(r.x +2, r.y + i * (sel.MsgFontSize +2) +2, elm[i], sel.MsgFontColor, sel.MsgFontSize, NULL);
@@ -345,6 +462,9 @@ static void init_selwindow() {
 }
 
 static void remove_selwindow() {
+#if (defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)) || defined(ALICEHUB_WINDOWS)
+	sel_clear_translated();
+#endif
 	if (sel.win->save) {
 		ags_restoreRegion(saveimg, saveArea.x, saveArea.y);
 		ags_updateArea(saveArea.x, saveArea.y, saveArea.w, saveArea.h);
@@ -402,6 +522,12 @@ static void encloseElement(int sw, int no) {
 			lineEncloseElement(r, 255, false); break;
 		case 2:
 			ags_fillRectangle(r->x, r->y, r->w +2, r->h +2, sel.MsgFontColor);
+#if (defined(__ANDROID__) && !defined(XSYSTEM35_EMBEDDED)) || defined(ALICEHUB_WINDOWS)
+			if (no >= 0 && no < ELEMENT_MAX && sel_tr_utf[no] && sel_tr_utf[no][0] != '\0') {
+				sel_draw_utf8_clamped(r->x + 2, r->y + 2, sel_tr_utf[no],
+						      sel.WinBackgroundColor, sel.MsgFontSize, r->w - 2);
+			} else
+#endif
 			ags_drawString(r->x +2, r->y +2, elm[no], sel.WinBackgroundColor, sel.MsgFontSize, NULL);
 			ags_updateArea(r->x, r->y, r->w +2, r->h +2);
 			break;
