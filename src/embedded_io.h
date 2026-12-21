@@ -2,6 +2,7 @@
  * Resolve game-relative paths locally; never change Aether's process cwd. */
 #ifndef XSYSTEM35_EMBEDDED_IO_H
 #define XSYSTEM35_EMBEDDED_IO_H
+#include "config.h"
 #include "embedded_symbols.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,8 +11,13 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#if XSYSTEM35_SDL_VERSION == 3
+#include <SDL3/SDL.h>
+#include <SDL3_mixer/SDL_mixer.h>
+#else
 #include <SDL.h>
 #include <SDL_mixer.h>
+#endif
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include "embedded.h"
@@ -30,9 +36,16 @@
     rename(xsystem35_host_path(from, 1), xsystem35_host_path(to, 1))
 #define unlink(path) unlink(xsystem35_host_path(path, 1))
 #define mkdir(path, mode) mkdir(xsystem35_host_path(path, 1), mode)
+#if XSYSTEM35_SDL_VERSION == 3
+#define MIX_LoadAudio(mixer, path, predecode)                                  \
+    MIX_LoadAudio(mixer, xsystem35_host_path(path, 0), predecode)
+#define SDL_IOFromFile(path, mode)                                             \
+    SDL_IOFromFile(xsystem35_host_path(path, (mode)[0] != 'r'), mode)
+#else
 #define Mix_LoadMUS(path) Mix_LoadMUS(xsystem35_host_path(path, 0))
 #define SDL_RWFromFile(path, mode)                                             \
     SDL_RWFromFile(xsystem35_host_path(path, (mode)[0] != 'r'), mode)
+#endif
 #define FT_New_Face(library, path, index, face)                                \
     FT_New_Face(library, xsystem35_host_path(path, 0), index, face)
 #endif

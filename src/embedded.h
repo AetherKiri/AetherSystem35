@@ -3,7 +3,12 @@
 #ifndef XSYSTEM35_EMBEDDED_H
 #define XSYSTEM35_EMBEDDED_H
 
+#include "config.h"
+#if XSYSTEM35_SDL_VERSION == 3
+#include <SDL3/SDL.h>
+#else
 #include <SDL.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,6 +36,7 @@ int xsystem35_host_poll_event(SDL_Event *event);
 void xsystem35_host_present(void);
 void xsystem35_host_text_input(int active);
 void xsystem35_host_clear_input(void);
+void xsystem35_host_pause_audio(int paused);
 void xsystem35_host_log(int level, const char *message);
 SDL_Renderer *xsystem35_host_renderer(int width, int height);
 void xsystem35_host_free_renderer(void);
