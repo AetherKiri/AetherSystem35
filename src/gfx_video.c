@@ -171,7 +171,9 @@ static void android_perf_pacing_init(void) {
 	android_apply_vsync();
 	android_reset_pacer_timestamps();
 	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+#if XSYSTEM35_SDL_VERSION == 2
 	SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE_PAUSEAUDIO, "1");
+#endif
 	android_apply_render_thread_sched();
 
 	if (!s_lib_egl)
@@ -444,7 +446,9 @@ static void window_init(const char *render_driver) {
 #endif
 #ifdef __ANDROID__
 	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+#if XSYSTEM35_SDL_VERSION == 2
 	SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE_PAUSEAUDIO, "1");
+#endif
 	s_vsync = frame_pacer_vsync(SDL_getenv("ALICEHUB_FORCE_VSYNC"), true);
 	SDL_SetHint(SDL_HINT_RENDER_VSYNC, s_vsync ? "1" : "0");
 	SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");

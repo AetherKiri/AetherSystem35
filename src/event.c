@@ -842,10 +842,10 @@ static void handle_render_event(SDL_Event *e, bool virtual_input) {
 		mixer_pause_all(true);
 		break;
 #ifdef __ANDROID__
-	case SDL_APP_DIDENTERBACKGROUND:
+	case SDL_EVENT_DID_ENTER_BACKGROUND:
 		if (SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT,
-		                   SDL_APP_DIDENTERBACKGROUND,
-		                   SDL_APP_DIDENTERBACKGROUND) == 0) {
+		                   SDL_EVENT_DID_ENTER_BACKGROUND,
+		                   SDL_EVENT_DID_ENTER_BACKGROUND) == 0) {
 			SDL_PumpEvents();
 			SDL_PumpEvents();
 		}
