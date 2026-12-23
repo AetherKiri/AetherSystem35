@@ -3,7 +3,12 @@
 #include <string.h>
 #include <math.h>
 #include "sdl_compat.h"
+#if XSYSTEM35_SDL_VERSION == 3
+#include <SDL3_mixer/SDL_mixer.h>
+extern MIX_Mixer *mixer_sdl3_handle(void);
+#else
 #include <SDL_mixer.h>
+#endif
 #include "system.h"
 #include "midi.h"
 #include "music_private.h"
@@ -13,7 +18,7 @@
 #include "../vendor/tinysoundfont/tsf.h"
 #include "../vendor/tinysoundfont/tml.h"
 
-static SDL_mutex *mutex;
+static SDL_Mutex *mutex;
 static tsf *synth;
 static tml_message *song, *next_event;
 static int rate, repeats, track;
@@ -140,6 +145,52 @@ static void render(float *out, int frames) {
 		memset(out + i * 2, 0, (size_t)(frames - i) * 2 * sizeof(float));
 }
 
+#if XSYSTEM35_SDL_VERSION == 3
+static void SDLCALL postmix_f32(void *unused, MIX_Mixer *mixer, const SDL_AudioSpec *spec, float *pcm, int samples) {
+	(void)unused;
+	(void)mixer;
+	if (!spec || spec->channels != 2 || samples < 2)
+		return;
+	SDL_LockMutex(mutex);
+	if (!playing || paused || backgrounded || !rate) {
+		SDL_UnlockMutex(mutex);
+		return;
+	}
+	int frames = samples / 2;
+	while (frames > 0) {
+		float buf[512 * 2];
+		int count = frames < 512 ? frames : 512;
+		render(buf, count);
+		for (int i = 0; i < count * 2; i++) {
+			float mixed = pcm[i] + buf[i];
+			pcm[i] = mixed > 1.0f ? 1.0f : mixed < -1.0f ? -1.0f : mixed;
+		}
+		pcm += count * 2;
+		frames -= count;
+	}
+	SDL_UnlockMutex(mutex);
+}
+
+void midi_tsf_audio_ready(void) {
+	if (!synth)
+		return;
+	MIX_Mixer *mixer = mixer_sdl3_handle();
+	if (!mixer)
+		return;
+	SDL_AudioSpec spec;
+	if (!MIX_GetMixerFormat(mixer, &spec))
+		return;
+	if (spec.channels != 2 || spec.freq <= 0) {
+		WARNING("Unsupported MIDI output format: %d Hz, 0x%x, %d channels", spec.freq, spec.format, spec.channels);
+		return;
+	}
+	SDL_LockMutex(mutex);
+	rate = spec.freq;
+	tsf_set_output(synth, TSF_STEREO_INTERLEAVED, rate, 0);
+	SDL_UnlockMutex(mutex);
+	MIX_SetPostMixCallback(mixer, postmix_f32, NULL);
+}
+#else
 static void postmix(void *unused, Uint8 *stream, int len) {
 	(void)unused;
 	SDL_LockMutex(mutex);
@@ -154,10 +205,10 @@ static void postmix(void *unused, Uint8 *stream, int len) {
 		for (int i = 0; i < count * 2; i++) {
 			Sint16 old;
 			memcpy(&old, stream + i * 2, 2);
-			old = SDL_SwapLE16(old);
+			old = SDL_Swap16LE(old);
 			float mixed = old + samples[i] * 32767.0f;
 			Sint16 value = mixed > 32767 ? 32767 : mixed < -32768 ? -32768 : (Sint16)mixed;
-			value = SDL_SwapLE16(value);
+			value = SDL_Swap16LE(value);
 			memcpy(stream + i * 2, &value, 2);
 		}
 		stream += count * 4;
@@ -173,7 +224,7 @@ void midi_tsf_audio_ready(void) {
 	Uint16 format;
 	if (!Mix_QuerySpec(&frequency, &format, &channels))
 		return;
-	if (format != AUDIO_S16LSB || channels != 2 || frequency <= 0) {
+	if (format != SDL_AUDIO_S16LE || channels != 2 || frequency <= 0) {
 		WARNING("Unsupported MIDI output format: %d Hz, 0x%x, %d channels", frequency, format, channels);
 		return;
 	}
@@ -183,6 +234,7 @@ void midi_tsf_audio_ready(void) {
 	SDL_UnlockMutex(mutex);
 	Mix_SetPostMix(postmix, NULL);
 }
+#endif
 
 static bool initialize(int subdev) {
 	(void)subdev;
@@ -225,7 +277,13 @@ static void stop(void) {
 }
 
 static void shutdown(void) {
+#if XSYSTEM35_SDL_VERSION == 3
+	MIX_Mixer *mixer = mixer_sdl3_handle();
+	if (mixer)
+		MIX_SetPostMixCallback(mixer, NULL, NULL);
+#else
 	Mix_SetPostMix(NULL, NULL);
+#endif
 	stop();
 	if (synth) {
 		tsf_close(synth);

@@ -62,7 +62,15 @@ bool mixer_init(int n, int buffer_size) {
 			return false;
 		}
 	}
+#if defined(ALICEHUB_IOS) || defined(__SWITCH__) || defined(XSYSTEM35_BUNDLED_SOUNDFONT) || defined(ALICEHUB_LINUX)
+	extern void midi_tsf_audio_ready(void);
+	midi_tsf_audio_ready();
+#endif
 	return true;
+}
+
+MIX_Mixer *mixer_sdl3_handle(void) {
+	return mixer;
 }
 
 void mixer_quit(void) {
@@ -315,7 +323,16 @@ void mixer_music_set_gain(mixer_music *music, float gain) {
 }
 
 void mixer_pause_all(bool paused) {
-	(void)paused;
+#if defined(XSYSTEM35_BUNDLED_SOUNDFONT) || defined(ALICEHUB_IOS) || defined(__SWITCH__) || defined(ALICEHUB_LINUX)
+	extern void midi_tsf_pause_all(bool paused);
+	midi_tsf_pause_all(paused);
+#endif
+	if (!mixer)
+		return;
+	if (paused)
+		MIX_PauseAllTracks(mixer);
+	else
+		MIX_ResumeAllTracks(mixer);
 }
 
 void mixer_handle_device_removed(void) {

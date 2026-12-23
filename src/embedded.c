@@ -4,6 +4,7 @@
 #include <string.h>
 #include "system.h"
 #include "event.h"
+#include "mixer.h"
 
 static const struct xsystem35_host *host;
 static jmp_buf exit_target;
@@ -55,8 +56,7 @@ SDL_Renderer *xsystem35_host_renderer(int width, int height) {
     if(output && output->w == width && output->h == height)
         return renderer;
     xsystem35_host_free_renderer();
-    output = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32,
-                                            SDL_PIXELFORMAT_RGBA32);
+    output = sdl_CreateSurface(width, height, SDL_PIXELFORMAT_RGBA32);
     if(!output || !(renderer = SDL_CreateSoftwareRenderer(output)))
         sys_error("Cannot create embedded renderer: %s", SDL_GetError());
     return renderer;
@@ -67,7 +67,7 @@ void xsystem35_host_free_renderer(void) {
         SDL_DestroyRenderer(renderer);
     renderer = NULL;
     if(output)
-        SDL_FreeSurface(output);
+        SDL_DestroySurface(output);
     output = NULL;
 }
 
@@ -90,3 +90,5 @@ int xsystem35_host_fixed_encoding(void) { return host && host->fixed_encoding; }
 int xsystem35_host_gbk(void) { return host && host->gbk_text; }
 
 void xsystem35_host_clear_input(void) { event_reset_input_state(); }
+
+void xsystem35_host_pause_audio(int paused) { mixer_pause_all(paused != 0); }
